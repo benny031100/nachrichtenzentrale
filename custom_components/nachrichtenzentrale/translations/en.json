@@ -1,0 +1,264 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Nachrichtenzentrale",
+        "description": "You add recipients afterwards on the integration page.",
+        "data": {
+          "bark_url": "Address of your Bark server",
+          "startkategorien": "Initial categories"
+        },
+        "data_description": {
+          "bark_url": "For example https://bark.example.com. Leave empty if you only use the Home Assistant app.",
+          "startkategorien": "Type your own names if you like. Everything can be changed later."
+        }
+      },
+      "reconfigure": {
+        "title": "Change Bark server",
+        "data": {
+          "bark_url": "Address of your Bark server"
+        },
+        "data_description": {
+          "bark_url": "For example https://bark.example.com. Leave empty if you only use the Home Assistant app."
+        }
+      }
+    },
+    "error": {
+      "ungueltige_adresse": "The address must start with http:// or https://.",
+      "kein_bark": "No Bark server answers at this address.",
+      "nicht_erreichbar": "The server cannot be reached."
+    },
+    "abort": {
+      "reconfigure_successful": "Saved.",
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "ruhe_aktiv": "Quiet hours enabled",
+          "ruhe_von": "Quiet hours from",
+          "ruhe_bis": "Quiet hours until",
+          "personen": "People for “only when someone is home”",
+          "verlauf_max": "Messages in history"
+        },
+        "data_description": {
+          "ruhe_aktiv": "What happens during quiet hours is set per category.",
+          "personen": "Leave empty for everyone. People without a known location are ignored."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "empfaenger": {
+      "initiate_flow": {
+        "user": "Add recipient",
+        "reconfigure": "Edit recipient"
+      },
+      "entry_type": "Recipient",
+      "step": {
+        "user": {
+          "title": "Add recipient",
+          "menu_options": {
+            "bark": "Bark",
+            "app": "Home Assistant app"
+          }
+        },
+        "bark": {
+          "title": "Bark device",
+          "data": {
+            "name": "Name",
+            "bark_key": "Bark key",
+            "kategorien": "Receives these categories"
+          },
+          "data_description": {
+            "name": "For example Ben's iPhone.",
+            "bark_key": "Shown in the Bark app, in the address after the server name."
+          }
+        },
+        "app": {
+          "title": "Device with Home Assistant app",
+          "data": {
+            "name": "Name",
+            "dienst": "Device",
+            "kategorien": "Receives these categories"
+          }
+        },
+        "bark_bearbeiten": {
+          "title": "Edit Bark device",
+          "data": {
+            "name": "Name",
+            "bark_key": "Bark key"
+          },
+          "data_description": {
+            "bark_key": "Shown in the Bark app, in the address after the server name."
+          }
+        },
+        "app_bearbeiten": {
+          "title": "Edit app device",
+          "data": {
+            "name": "Name",
+            "dienst": "Device"
+          }
+        }
+      },
+      "error": {
+        "name_leer": "Please enter a name.",
+        "name_vorhanden": "This name already exists.",
+        "ungueltiger_key": "Enter only the key, not the whole address.",
+        "dienst_unbekannt": "This device does not exist in Home Assistant."
+      },
+      "abort": {
+        "kein_bark_server": "Enter your Bark server first: three-dot menu of the integration, then “Reconfigure”.",
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "kategorie": {
+      "initiate_flow": {
+        "user": "Add category",
+        "reconfigure": "Edit category"
+      },
+      "entry_type": "Category",
+      "step": {
+        "user": {
+          "title": "Add category",
+          "data": {
+            "name": "Name",
+            "empfaenger": "Goes to",
+            "wichtigkeit": "Importance",
+            "ruhezeit": "During quiet hours",
+            "nur_zuhause": "Only send when someone is home",
+            "ton": "Bark sound (optional)"
+          },
+          "data_description": {
+            "ton": "Name of a sound from the Bark app, e.g. alarm or bell.",
+            "wichtigkeit": "Critical always gets through, even during quiet hours."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit category",
+          "data": {
+            "name": "Name",
+            "empfaenger": "Goes to",
+            "wichtigkeit": "Importance",
+            "ruhezeit": "During quiet hours",
+            "nur_zuhause": "Only send when someone is home",
+            "ton": "Bark sound (optional)"
+          },
+          "data_description": {
+            "ton": "Name of a sound from the Bark app, e.g. alarm or bell.",
+            "wichtigkeit": "Critical always gets through, even during quiet hours."
+          }
+        }
+      },
+      "error": {
+        "name_leer": "Please enter a name.",
+        "name_vorhanden": "This name already exists."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    }
+  },
+  "selector": {
+    "wichtigkeit": {
+      "options": {
+        "passive": "Silent",
+        "active": "Normal",
+        "time_sensitive": "Time sensitive, breaks through Focus",
+        "critical": "Critical, loud even when muted"
+      }
+    },
+    "ruhezeit": {
+      "options": {
+        "leise": "Deliver silently",
+        "normal": "Send normally",
+        "verwerfen": "Do not send, only keep in history"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "test": {
+        "name": "Test message"
+      }
+    },
+    "sensor": {
+      "letzte_nachricht": {
+        "name": "Last message"
+      }
+    },
+    "switch": {
+      "ruhezeit": {
+        "name": "Quiet hours"
+      }
+    }
+  },
+  "services": {
+    "senden": {
+      "name": "Send message",
+      "description": "Sends a message to all recipients enabled for the category.",
+      "fields": {
+        "kategorie": {
+          "name": "Category",
+          "description": "Decides who gets the message."
+        },
+        "nachricht": {
+          "name": "Message",
+          "description": "Message text."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Leave empty to use the category name."
+        },
+        "url": {
+          "name": "Link when tapped",
+          "description": "Web address or dashboard path such as /lovelace/0."
+        },
+        "wichtigkeit": {
+          "name": "Importance",
+          "description": "Only set this to override the category."
+        },
+        "ton": {
+          "name": "Bark sound",
+          "description": "Name of a sound from the Bark app."
+        },
+        "anruf": {
+          "name": "Ring like a call",
+          "description": "Rings for 30 seconds, Bark only."
+        },
+        "tag": {
+          "name": "Tag",
+          "description": "A new message with the same tag replaces the old one."
+        }
+      }
+    },
+    "verlauf": {
+      "name": "Get history",
+      "description": "Returns the latest messages, including suppressed ones.",
+      "fields": {
+        "anzahl": {
+          "name": "Count",
+          "description": "How many entries."
+        },
+        "kategorie": {
+          "name": "Category",
+          "description": "Only this category."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "kategorie_unbekannt": {
+      "message": "Category “{kategorie}” does not exist. Available: {vorhanden}"
+    },
+    "versand_fehlgeschlagen": {
+      "message": "Message not delivered. {fehler}"
+    },
+    "nicht_eingerichtet": {
+      "message": "Nachrichtenzentrale is not set up or not loaded."
+    }
+  }
+}

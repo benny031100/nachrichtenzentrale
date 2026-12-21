@@ -1,0 +1,264 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Nachrichtenzentrale einrichten",
+        "description": "Empfänger fügst du danach auf der Seite der Integration hinzu.",
+        "data": {
+          "bark_url": "Adresse deines Bark-Servers",
+          "startkategorien": "Kategorien zum Start"
+        },
+        "data_description": {
+          "bark_url": "Zum Beispiel https://bark.example.com. Leer lassen, wenn du nur die Home-Assistant-App nutzt.",
+          "startkategorien": "Eigene Namen kannst du einfach eintippen. Später lässt sich alles ändern."
+        }
+      },
+      "reconfigure": {
+        "title": "Bark-Server ändern",
+        "data": {
+          "bark_url": "Adresse deines Bark-Servers"
+        },
+        "data_description": {
+          "bark_url": "Zum Beispiel https://bark.example.com. Leer lassen, wenn du nur die Home-Assistant-App nutzt."
+        }
+      }
+    },
+    "error": {
+      "ungueltige_adresse": "Die Adresse muss mit http:// oder https:// beginnen.",
+      "kein_bark": "Unter dieser Adresse antwortet kein Bark-Server.",
+      "nicht_erreichbar": "Der Server ist nicht erreichbar."
+    },
+    "abort": {
+      "reconfigure_successful": "Gespeichert.",
+      "single_instance_allowed": "Die Nachrichtenzentrale ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Einstellungen",
+        "data": {
+          "ruhe_aktiv": "Ruhezeit eingeschaltet",
+          "ruhe_von": "Ruhezeit von",
+          "ruhe_bis": "Ruhezeit bis",
+          "personen": "Personen für „nur wenn jemand zuhause ist“",
+          "verlauf_max": "Nachrichten im Verlauf"
+        },
+        "data_description": {
+          "ruhe_aktiv": "Was in der Ruhezeit passiert, stellst du pro Kategorie ein.",
+          "personen": "Leer lassen für alle Personen. Personen ohne bekannten Standort zählen nicht mit."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "empfaenger": {
+      "initiate_flow": {
+        "user": "Empfänger hinzufügen",
+        "reconfigure": "Empfänger bearbeiten"
+      },
+      "entry_type": "Empfänger",
+      "step": {
+        "user": {
+          "title": "Empfänger hinzufügen",
+          "menu_options": {
+            "bark": "Bark",
+            "app": "Home-Assistant-App"
+          }
+        },
+        "bark": {
+          "title": "Bark-Gerät",
+          "data": {
+            "name": "Name",
+            "bark_key": "Bark-Key",
+            "kategorien": "Bekommt diese Kategorien"
+          },
+          "data_description": {
+            "name": "Zum Beispiel Max iPhone.",
+            "bark_key": "Steht in der Bark-App in der Adresse hinter dem Servernamen."
+          }
+        },
+        "app": {
+          "title": "Gerät mit Home-Assistant-App",
+          "data": {
+            "name": "Name",
+            "dienst": "Gerät",
+            "kategorien": "Bekommt diese Kategorien"
+          }
+        },
+        "bark_bearbeiten": {
+          "title": "Bark-Gerät bearbeiten",
+          "data": {
+            "name": "Name",
+            "bark_key": "Bark-Key"
+          },
+          "data_description": {
+            "bark_key": "Steht in der Bark-App in der Adresse hinter dem Servernamen."
+          }
+        },
+        "app_bearbeiten": {
+          "title": "App-Gerät bearbeiten",
+          "data": {
+            "name": "Name",
+            "dienst": "Gerät"
+          }
+        }
+      },
+      "error": {
+        "name_leer": "Bitte einen Namen eingeben.",
+        "name_vorhanden": "Diesen Namen gibt es schon.",
+        "ungueltiger_key": "Bitte nur den Key eintragen, nicht die ganze Adresse.",
+        "dienst_unbekannt": "Dieses Gerät ist in Home Assistant nicht vorhanden."
+      },
+      "abort": {
+        "kein_bark_server": "Trag zuerst deinen Bark-Server ein: Drei-Punkte-Menü der Integration, dann „Neu konfigurieren“.",
+        "reconfigure_successful": "Gespeichert."
+      }
+    },
+    "kategorie": {
+      "initiate_flow": {
+        "user": "Kategorie hinzufügen",
+        "reconfigure": "Kategorie bearbeiten"
+      },
+      "entry_type": "Kategorie",
+      "step": {
+        "user": {
+          "title": "Kategorie hinzufügen",
+          "data": {
+            "name": "Name",
+            "empfaenger": "Geht an",
+            "wichtigkeit": "Wichtigkeit",
+            "ruhezeit": "Während der Ruhezeit",
+            "nur_zuhause": "Nur senden, wenn jemand zuhause ist",
+            "ton": "Bark-Ton (optional)"
+          },
+          "data_description": {
+            "ton": "Name eines Tons aus der Bark-App, z. B. alarm oder bell.",
+            "wichtigkeit": "Notfall kommt immer durch, auch in der Ruhezeit."
+          }
+        },
+        "reconfigure": {
+          "title": "Kategorie bearbeiten",
+          "data": {
+            "name": "Name",
+            "empfaenger": "Geht an",
+            "wichtigkeit": "Wichtigkeit",
+            "ruhezeit": "Während der Ruhezeit",
+            "nur_zuhause": "Nur senden, wenn jemand zuhause ist",
+            "ton": "Bark-Ton (optional)"
+          },
+          "data_description": {
+            "ton": "Name eines Tons aus der Bark-App, z. B. alarm oder bell.",
+            "wichtigkeit": "Notfall kommt immer durch, auch in der Ruhezeit."
+          }
+        }
+      },
+      "error": {
+        "name_leer": "Bitte einen Namen eingeben.",
+        "name_vorhanden": "Diesen Namen gibt es schon."
+      },
+      "abort": {
+        "reconfigure_successful": "Gespeichert."
+      }
+    }
+  },
+  "selector": {
+    "wichtigkeit": {
+      "options": {
+        "passive": "Leise, ohne Ton",
+        "active": "Normal",
+        "time_sensitive": "Wichtig, auch im Fokus-Modus",
+        "critical": "Notfall, laut auch bei Stummschaltung"
+      }
+    },
+    "ruhezeit": {
+      "options": {
+        "leise": "Leise zustellen",
+        "normal": "Ganz normal senden",
+        "verwerfen": "Nicht senden, nur im Verlauf merken"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "test": {
+        "name": "Testnachricht"
+      }
+    },
+    "sensor": {
+      "letzte_nachricht": {
+        "name": "Letzte Nachricht"
+      }
+    },
+    "switch": {
+      "ruhezeit": {
+        "name": "Ruhezeit"
+      }
+    }
+  },
+  "services": {
+    "senden": {
+      "name": "Nachricht senden",
+      "description": "Schickt eine Nachricht an alle Empfänger, die für die Kategorie eingeschaltet sind.",
+      "fields": {
+        "kategorie": {
+          "name": "Kategorie",
+          "description": "Bestimmt, wer die Nachricht bekommt."
+        },
+        "nachricht": {
+          "name": "Nachricht",
+          "description": "Text der Nachricht."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Leer lassen für den Namen der Kategorie."
+        },
+        "url": {
+          "name": "Link beim Antippen",
+          "description": "Webadresse oder Dashboard-Pfad wie /lovelace/0."
+        },
+        "wichtigkeit": {
+          "name": "Wichtigkeit",
+          "description": "Nur ausfüllen, wenn es von der Kategorie abweichen soll."
+        },
+        "ton": {
+          "name": "Bark-Ton",
+          "description": "Name eines Tons aus der Bark-App."
+        },
+        "anruf": {
+          "name": "Wie ein Anruf klingeln",
+          "description": "30 Sekunden klingeln, nur mit Bark."
+        },
+        "tag": {
+          "name": "Kennung",
+          "description": "Eine neue Nachricht mit gleicher Kennung ersetzt die alte."
+        }
+      }
+    },
+    "verlauf": {
+      "name": "Verlauf abrufen",
+      "description": "Liefert die letzten Nachrichten, auch unterdrückte.",
+      "fields": {
+        "anzahl": {
+          "name": "Anzahl",
+          "description": "Wie viele Einträge."
+        },
+        "kategorie": {
+          "name": "Kategorie",
+          "description": "Nur diese Kategorie."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "kategorie_unbekannt": {
+      "message": "Die Kategorie „{kategorie}“ gibt es nicht. Vorhanden: {vorhanden}"
+    },
+    "versand_fehlgeschlagen": {
+      "message": "Nachricht nicht zugestellt. {fehler}"
+    },
+    "nicht_eingerichtet": {
+      "message": "Die Nachrichtenzentrale ist nicht eingerichtet oder nicht geladen."
+    }
+  }
+}

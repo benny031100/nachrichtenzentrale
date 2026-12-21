@@ -1,0 +1,27 @@
+# Die Auswahlliste der Kategorien wird beim Start in __init__.py ergänzt.
+senden:
+  fields:
+    kategorie:
+      required: true
+      selector:
+        text:
+    nachricht:
+      required: true
+      selector:
+        text:
+          multiline: true
+    titel:
+      selector:
+        text:
+verlauf:
+  fields:
+    anzahl:
+      default: 20
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box
+    kategorie:
+      selector:
+        text:

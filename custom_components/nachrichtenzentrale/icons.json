@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "button": {"test": {"default": "mdi:send-check"}},
+    "sensor": {"letzte_nachricht": {"default": "mdi:message-text-clock"}},
+    "switch": {
+      "empfaenger": {"default": "mdi:bell-off-outline", "state": {"on": "mdi:bell-ring"}},
+      "ruhezeit": {"default": "mdi:sleep-off", "state": {"on": "mdi:sleep"}}
+    }
+  },
+  "services": {
+    "senden": {"service": "mdi:send"},
+    "verlauf": {"service": "mdi:history"}
+  }
+}
