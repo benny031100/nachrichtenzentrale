@@ -72,24 +72,30 @@ Alle Einstellungen bleiben erhalten. App und Integration müssen beide Version 2
 Kategorien, ihre Schalter und die Entitäten `notify.<kategorie>` gibt es nicht mehr. Aufrufe mit
 `kategorie:` laufen weiter und behalten ihre Einstellungen, in der App unter „Ohne feste Automation“.
 
+## Ohne Automation
+
+In der App unter „Nachrichten“ > „Neue Regel“: Nachricht senden, sobald eine Entität einen Zustand
+annimmt oder verlässt, einen Wert über- oder unterschreitet oder sich ändert, auf Wunsch erst nach einer Dauer.
+
+## Dashboard-Karte
+
+Dashboard bearbeiten > Karte hinzufügen > „Nachrichtenzentrale“. Die Karte bringt die Integration selbst mit:
+
+```yaml
+type: custom:nachrichtenzentrale-karte
+titel: Nachrichten
+anzahl: 5          # Einträge aus dem Verlauf, 0 blendet ihn aus
+bark: true         # Bark-Status
+schnell: true      # Schnellnachrichten aus der App
+ausstehend: true   # aufgehobene Nachrichten und Erinnerungen
+```
+
+## Bark-Status
+
+`binary_sensor.nachrichtenzentrale_bark_server` zeigt, ob der Bark-Server antwortet. Geprüft wird alle fünf
+Minuten und bei jeder Nachricht.
+
 ## Verlauf
 
 `sensor.nachrichtenzentrale_letzte_nachricht` enthält die letzten 20 Nachrichten.
-Karte für das Dashboard:
-
-```yaml
-type: markdown
-title: Letzte Nachrichten
-content: >-
-  {% for n in state_attr('sensor.nachrichtenzentrale_letzte_nachricht', 'verlauf') or [] %}
-
-  **{{ n.titel }}** · {{ as_datetime(n.zeit).strftime('%d.%m. %H:%M') }} · {{ n.name }}
-
-  {{ n.nachricht }}
-
-  _{{ n.status }}{{ ': ' ~ n.empfaenger | join(', ') if n.empfaenger }}{{ ' (' ~ n.grund ~ ')' if n.grund }}_
-
-  {% endfor %}
-```
-
 Alle gespeicherten Nachrichten liefert die Aktion `nachrichtenzentrale.verlauf`.

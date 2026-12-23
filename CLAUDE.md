@@ -7,13 +7,15 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 ## Aufbau
 
 - `custom_components/nachrichtenzentrale/zentrale.py`: Regeln, Versand (Bark, Home-Assistant-App), Verlauf
+- `ausloeser.py`: eigene Regeln ohne Automation
 - `warten.py`: aufgehobene Nachrichten, Zusammenfassung und Erinnerungen
 - `quellen.py`: findet Automationen und Skripte mit der Aktion `senden` und ordnet Aufrufe ihnen zu
 - `icons.py`: Icon-Ordner und Auslieferung ohne Anmeldung (die Bark-App lädt Icons selbst)
 - `websocket_api.py`: Befehle für die App, nur für Administratoren
 - `config_flow.py`: Einrichtung; Geräte sind Config-Subentries (`empfaenger`), User stehen in den Optionen (`user`)
 - `__init__.py`: Aktionen `senden` und `verlauf`, Neuladen, Umstellung alter Daten
-- `entity.py`: Basis und eindeutige IDs; `switch.py`, `sensor.py`, `button.py`: Entitäten
+- `entity.py`: Basis und eindeutige IDs; `binary_sensor.py` (Bark-Status), `switch.py`, `sensor.py`, `button.py`: Entitäten
+- `www/karte.js`: Dashboard-Karte, lädt die Integration selbst
 - `translations/de.json` und `en.json`: immer beide pflegen
 - `app/`: Home-Assistant-App; `server.py` reicht Befehle weiter, `www/` ist die Oberfläche ohne Build-Schritt
 - `repository.yaml`: macht das Repo zum App-Repository. Keine weitere Datei `config.yaml` anlegen,
@@ -27,6 +29,9 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 - Einstellungen pro Nachricht stehen in den Optionen (`meldungen`) unter `automation:<id>/<meldung>`
   und lösen kein Neuladen aus. Dieser Schlüssel darf sich nicht ändern.
 - Empfängerlisten enthalten Gerätekürzel oder `user:<kürzel>`, `None` heißt Standardempfänger.
+- Eigene Regeln stehen in den Optionen (`ausloeser`), ihre Nachricht unter `regel:<id>/` in `meldungen`.
+  Neustarts und Ausfälle (`unknown`, `unavailable`) dürfen keine Regel auslösen.
+- Die Karte ist für alle Benutzer: Ihre Befehle (`karte`, `abo`, `schnell_senden`) geben keine Einstellungen aus.
 - Aufgehobene Nachrichten und Erinnerungen liegen im Speicher neben dem Verlauf und überstehen Neustarts.
 - Notfälle kommen auch in der Ruhezeit an. Unbekannter Standort heißt: im Zweifel senden.
 - Einstellungen der App gehen vor, leere Felder übernehmen den Wert der Automation.

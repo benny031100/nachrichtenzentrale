@@ -1,4 +1,4 @@
-const VERSION = "2.1.0";
+const VERSION = "3.0.0";
 const REITER = {
   nachrichten: "Nachrichten",
   schreiben: "Schreiben",
@@ -37,6 +37,9 @@ const FEHLER = {
   kein_bild: "Diese Datei ist kein Bild.",
   zu_gross: "Das Bild ist zu groß.",
   invalid_format: "Eine Eingabe ist ungültig.",
+  wert_keine_zahl: "Bitte eine Zahl eintragen, zum Beispiel 21,5.",
+  wert_leer: "Bitte einen Zustand eintragen.",
+  entity_fehlt: "Bitte eine Entität auswählen.",
   text_leer: "Bitte einen Titel oder Text eingeben.",
 };
 const GRUND = {
@@ -52,6 +55,22 @@ const ANWESENHEIT = {
   jemand: ["Jemand zuhause", "An alle gewählten Empfänger, sobald irgendwer zuhause ist."],
   zuhause: ["Nur wer zuhause ist", "Nur an die User, die gerade zuhause sind."],
   unterwegs: ["Nur wer unterwegs ist", "Nur an die User, die gerade nicht zuhause sind."],
+};
+
+const BEDINGUNG = {
+  ist: "wird zu", nicht: "ist nicht mehr", ueber: "steigt über", unter: "fällt unter", aendert: "ändert sich",
+};
+
+/** Enthält der Text alle gesuchten Wörter? */
+const passt = (suche, ...texte) => {
+  const alles = texte.flat(3).filter(Boolean).join(" ").toLocaleLowerCase("de");
+  return suche.toLocaleLowerCase("de").split(/\s+/).every((wort) => alles.includes(wort));
+};
+
+/** Merkt sich pro Browser, was ausgeklappt ist. */
+const merker = {
+  lies() { try { return JSON.parse(localStorage.getItem("nz-offen")) ?? []; } catch { return []; } },
+  setze(ids) { try { localStorage.setItem("nz-offen", JSON.stringify(ids)); } catch { /* dann eben nicht */ } },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -129,7 +148,21 @@ async function lade() {
   zeige();
 }
 
+/** Bark-Status oben rechts, auf jeder Seite. */
+function zeigeBark() {
+  const b = stand?.bark;
+  const feld = $("bark");
+  feld.hidden = !stand?.bark_url;
+  if (feld.hidden) return;
+  const [farbe, text] = b.erreichbar === null ? ["", "Bark wird geprüft"]
+    : b.erreichbar ? ["gut", "Bark erreichbar"] : ["schlecht", "Bark nicht erreichbar"];
+  feld.className = `status ${farbe}`;
+  feld.textContent = text;
+  feld.title = b.fehler ?? "";
+}
+
 function zeigeFehler(text) {
+  $("bark").hidden = true;
   $("reiter").replaceChildren();
   $("inhalt").replaceChildren(
     el("section", { className: "karte" }, el("div", { className: "innen allein" },
@@ -137,6 +170,7 @@ function zeigeFehler(text) {
 }
 
 function zeigeEinrichtung() {
+  $("bark").hidden = true;
   $("reiter").replaceChildren();
   const adresse = el("input", { id: "adresse", type: "url", placeholder: "https://bark.example.com" });
   const fehler = el("p", { className: "fehler", role: "alert", hidden: true });
@@ -178,6 +212,7 @@ function zeige() {
       onclick: () => { reiter = id; zeige(); lade(); },
     }, name)));
   $("reiter").querySelector("[aria-selected=true]").scrollIntoView({ block: "nearest", inline: "nearest" });
+  zeigeBark();
   const seiten = { nachrichten, schreiben, empfaenger, icons, verlauf, einstellungen };
   $("inhalt").replaceChildren(...seiten[reiter]().filter(Boolean));
 }
@@ -240,29 +275,100 @@ function empfaengerWahl(start) {
 
 /* ---- Nachrichten ---- */
 
+let suche = "";
+
 function nachrichten() {
   const gruppen = new Map();
   for (const m of stand.meldungen) {
-    const id = m.gefunden ? m.quelle : m.quelle === "allgemein" ? "allgemein" : "weg";
+    const id = m.art === "regel" ? "regel" : m.gefunden ? m.quelle : m.quelle === "allgemein" ? "allgemein" : "weg";
     if (!gruppen.has(id)) gruppen.set(id, []);
     gruppen.get(id).push(m);
   }
-  const titel = {
+  const besondere = {
+    regel: ["Eigene Regeln", "Senden ohne Automation, sobald sich ein Zustand ändert."],
     allgemein: ["Ohne feste Automation", "Gilt für Aufrufe mit diesem Namen, egal woher sie kommen."],
     weg: ["Nicht mehr gefunden", "Die Automation wurde gelöscht oder sendet diese Nachricht nicht mehr."],
   };
-  const karten = [...gruppen].sort((a, b) => (a[0] in titel) - (b[0] in titel)).map(([id, liste]) => {
-    const [name, text] = titel[id] ?? [liste[0].name, liste[0].art === "script" ? "Skript" : null];
-    return karte(name,
-      liste[0].gefunden && !liste[0].aktiv && el("span", { className: "marke warnung" }, "Ausgeschaltet"),
-      text && el("p", { className: "innen leise klein" }, text),
-      ...liste.map(nachrichtZeile));
+  const rang = (id) => ["regel", null, "allgemein", "weg"].indexOf(id in besondere ? id : null);
+  const sortiert = [...gruppen].sort((a, b) => rang(a[0]) - rang(b[0]));
+  const offen = new Set(merker.lies());
+  const liste = el("div", { className: "stapel" });
+  const alle = el("button", {
+    onclick: () => {
+      const zu = sortiert.every(([id]) => offen.has(id));
+      sortiert.forEach(([id]) => zu ? offen.delete(id) : offen.add(id));
+      merker.setze([...offen]);
+      zeichne();
+    },
   });
+  const beschrifte = () => {
+    alle.textContent = sortiert.every(([id]) => offen.has(id)) ? "Alle einklappen" : "Alle ausklappen";
+    alle.hidden = !sortiert.length || Boolean(suche.trim());
+  };
+  function gruppe([id, eintraege]) {
+    const [name, text] = besondere[id] ?? [eintraege[0].name, eintraege[0].art === "script" ? "Skript" : null];
+    const treffer = suche.trim() ? eintraege.filter((m) => passt(suche, name, suchtext(m))) : eintraege;
+    if (!treffer.length) return null;
+    const aus = id !== "regel" && eintraege[0].gefunden && !eintraege[0].aktiv;
+    const knoten = el("details", { className: "karte gruppe", open: Boolean(suche.trim()) || offen.has(id) },
+      el("summary", { className: "kopf" },
+        el("h2", {}, name),
+        el("span", { className: "reihe" },
+          aus && el("span", { className: "marke warnung" }, "Ausgeschaltet"),
+          el("span", { className: "leise klein" }, treffer.length === 1 ? "1 Nachricht" : `${treffer.length} Nachrichten`))),
+      text && el("p", { className: "innen leise klein" }, text),
+      ...treffer.map(nachrichtZeile));
+    knoten.addEventListener("toggle", () => {
+      if (suche.trim() || knoten.open === offen.has(id)) return;
+      knoten.open ? offen.add(id) : offen.delete(id);
+      merker.setze([...offen]);
+      beschrifte();
+    });
+    return knoten;
+  }
+  function zeichne() {
+    const karten = sortiert.map(gruppe).filter(Boolean);
+    liste.replaceChildren(...karten);
+    if (suche.trim() && !karten.length) liste.append(el("p", { className: "leise" }, "Keine passenden Nachrichten."));
+    beschrifte();
+  }
+  zeichne();
   return [
     !stand.empfaenger.length && leereGeraete(),
-    ...karten,
+    el("div", { className: "leiste" },
+      el("input", { type: "search", "aria-label": "Nachrichten durchsuchen", placeholder: "Nachrichten durchsuchen", value: suche, oninput: (ev) => { suche = ev.target.value; zeichne(); } }),
+      alle,
+      el("button", { className: "wichtig", onclick: () => nachrichtDialog(neueRegel()) }, "Neue Regel")),
+    liste,
     !stand.meldungen.some((m) => m.gefunden) && anleitung(),
   ];
+}
+
+/** Alles, was die Volltextsuche bei einer Nachricht findet. */
+function suchtext(m) {
+  const e = m.einstellungen;
+  const r = m.regel;
+  return [
+    m.meldung, m.entity_id, e.titel, e.nachricht, e.url, e.kennung, e.erledigt_entity, e.icon && iconName(e.icon),
+    empfaengerText(e.empfaenger), PRIO[e.wichtigkeit], ANWESENHEIT[e.anwesenheit][0], r && regelText(r),
+    m.aufrufe.map((a) => [a.titel, a.nachricht, a.url, a.werte]),
+  ];
+}
+
+const regelText = (r) => [r.entity_name ?? r.entity, BEDINGUNG[r.bedingung], r.bedingung !== "aendert" && r.wert, r.dauer > 0 && `seit ${r.dauer} Min.`].filter(Boolean).join(" ");
+
+/** Leere Regel für den Dialog, gespeichert wird sie erst dort. */
+function neueRegel() {
+  return {
+    schluessel: null, art: "regel", name: "", meldung: "", gefunden: true, eingestellt: false, aktiv: true,
+    regel: { name: "", entity: "", bedingung: "ist", wert: "", dauer: 0, aktiv: true },
+    einstellungen: {
+      empfaenger: null, wichtigkeit: "active", titel: "", nachricht: "", url: "", icon: "", ton: "", ruhezeit: "leise",
+      anwesenheit: "egal", nachholen: false, sperre: 0, sperre_art: "inhalt", ersetzen: "nein", kennung: "",
+      erinnern: 0, erinnern_max: 3, erledigt_entity: "", erledigt_zustand: "", erledigt_ist: true,
+    },
+    aufrufe: [{ meldung: "", titel: "", nachricht: "", url: "", wichtigkeit: "", werte: ["name", "zustand", "vorher", "uhrzeit"] }],
+  };
 }
 
 function leereGeraete() {
@@ -273,7 +379,7 @@ function leereGeraete() {
 
 function anleitung() {
   return karte("Noch keine Automation gefunden", null, el("div", { className: "innen" },
-    el("p", {}, "Hier erscheint jede Automation, die die Aktion „Nachrichtenzentrale: Nachricht senden“ benutzt. So sieht sie aus:"),
+    el("p", {}, "Leg oben eine Regel an oder benutz eine Automation. Hier erscheint jede, die die Aktion „Nachrichtenzentrale: Nachricht senden“ benutzt:"),
     el("pre", {}, "action: nachrichtenzentrale.senden\ndata:\n  meldung: akku_schwach\n  werte:\n    geraet: \"{{ geraet }}\""),
     el("p", { className: "leise klein" }, "„meldung“ brauchst du nur, wenn eine Automation verschiedene Nachrichten sendet. „werte“ kannst du hier als Platzhalter im Text verwenden."),
     el("button", { onclick: lade }, "Neu laden")));
@@ -282,19 +388,22 @@ function anleitung() {
 function nachrichtZeile(m) {
   const e = m.einstellungen;
   const aus = m.aufrufe[0] ?? {};
+  const r = m.regel;
   const an = hatEmpfaenger(e.empfaenger ?? stand.optionen.standard_empfaenger) && empfaengerText(e.empfaenger);
   const prio = e.wichtigkeit || (aus.wichtigkeit in PRIO ? aus.wichtigkeit : "active");
   const link = e.url || aus.url;
   return el("button", { className: "zeile", onclick: () => nachrichtDialog(m) },
     bild(e.icon, m.meldung || m.name),
     el("span", { className: "mitte" },
-      el("span", { className: "titel" }, m.meldung || (m.gefunden ? "Nachricht" : m.name)),
+      el("span", { className: "titel" }, r ? m.name : m.meldung || e.titel || (m.gefunden ? "Nachricht" : m.name)),
+      r && el("span", { className: "leise klein umbruch" }, regelText(r)),
       el("span", { className: "marken" },
         el("span", { className: `marke ${an ? "" : "warnung"}` }, an || "Kein Gerät"),
         el("span", { className: "marke" }, PRIO[prio]),
         link && el("span", { className: "marke" }, link.startsWith("/") ? "Dashboard" : "Link"),
         e.anwesenheit !== "egal" && el("span", { className: "marke" }, ANWESENHEIT[e.anwesenheit][0]),
         e.erinnern > 0 && el("span", { className: "marke" }, "Erinnert"),
+        r && !r.aktiv && el("span", { className: "marke warnung" }, "Ausgeschaltet"),
         !m.eingestellt && el("span", { className: "marke" }, "Noch nicht angepasst"))));
 }
 
@@ -328,37 +437,71 @@ function platzhalter(werte, ziel, danach = () => {}) {
     }, `{${wort}}`))));
 }
 
-/** „Erledigt, wenn“: Entität suchen und Zustand wählen. */
-function zustandFeld(e) {
+/** Entität suchen, dazu ein Feld für ihren Zustand. */
+function entitaetFeld(id, start, zustand, ohne) {
   const jetzt = el("span", { className: "leise klein" });
-  const treffer = el("datalist", { id: "l-entity" });
-  const zustaende = el("datalist", { id: "l-zustand" });
+  const treffer = el("datalist", { id: `l-${id}` });
+  const zustaende = el("datalist", { id: `l-${id}-zustand` });
   let bekannt = [];
   let warten;
   const zeige = () => {
-    const t = bekannt.find((x) => x.entity_id === entity.value.trim());
-    jetzt.textContent = t ? `${t.name}, zurzeit: ${t.zustand}` : "Ohne Entität wird bis zur Höchstzahl erinnert.";
+    const t = bekannt.find((x) => x.entity_id === eingabe.value.trim());
+    jetzt.textContent = t ? `${t.name}, zurzeit: ${t.zustand}` : ohne;
     zustaende.replaceChildren(...(t ? [...new Set([t.zustand, ...t.zustaende])] : []).map((z) => el("option", { value: z })));
   };
-  const suche = async () => {
-    const text = entity.value.trim();
+  const finde = async () => {
+    const text = eingabe.value.trim();
     try { bekannt = text ? await rufe("entitaeten", { suche: text }) : []; } catch { bekannt = []; }
-    if (entity.value.trim() !== text) return;
+    if (eingabe.value.trim() !== text) return;
     treffer.replaceChildren(...bekannt.map((x) => el("option", { value: x.entity_id }, x.name)));
     zeige();
   };
-  const entity = el("input", {
-    id: "f-entity", value: e.erledigt_entity, list: "l-entity", autocomplete: "off", spellcheck: false, placeholder: "Name oder Entität suchen",
-    oninput: () => { zeige(); clearTimeout(warten); warten = setTimeout(suche, 250); },
+  const eingabe = el("input", {
+    id: `f-${id}`, value: start, list: `l-${id}`, autocomplete: "off", spellcheck: false, placeholder: "Name oder Entität suchen",
+    oninput: () => { zeige(); clearTimeout(warten); warten = setTimeout(finde, 250); },
   });
+  const zustandEingabe = el("input", { id: `f-${id}-zustand`, "aria-label": "Zustand", value: zustand, list: `l-${id}-zustand`, autocomplete: "off", placeholder: "Zustand, z. B. on" });
+  if (start) finde(); else zeige();
+  return { eingabe, zustand: zustandEingabe, extra: [treffer, zustaende, jetzt], wert: () => eingabe.value.trim() };
+}
+
+/** „Erledigt, wenn“ für Erinnerungen. */
+function zustandFeld(e) {
+  const f = entitaetFeld("entity", e.erledigt_entity, e.erledigt_zustand, "Ohne Entität wird bis zur Höchstzahl erinnert.");
   const ist = auswahl("erledigtist", [["ja", "ist"], ["nein", "ist nicht mehr"]], e.erledigt_ist ? "ja" : "nein", null);
-  const zustand = el("input", { id: "f-zustand", value: e.erledigt_zustand, list: "l-zustand", autocomplete: "off", placeholder: "Zustand, z. B. on" });
-  if (e.erledigt_entity) suche(); else zeige();
   return {
-    knoten: el("div", {}, feld("Erledigt, wenn", "f-entity", entity, treffer, jetzt), feld("Zustand", "f-zustand", ist, zustand, zustaende)),
+    knoten: el("div", {}, feld("Erledigt, wenn", "f-entity", f.eingabe, ...f.extra), feld("Zustand", "f-entity-zustand", ist, f.zustand)),
     wert: () => ({
-      erledigt_entity: entity.value.trim(), erledigt_zustand: zustand.value.trim(),
-      erledigt_ist: ist.querySelector(":checked").value === "ja",
+      erledigt_entity: f.wert(), erledigt_zustand: f.zustand.value.trim(), erledigt_ist: ist.querySelector(":checked").value === "ja",
+    }),
+  };
+}
+
+/** „Wann“ für eigene Regeln. */
+function regelFeld(r) {
+  const name = el("input", { id: "f-regelname", value: r.name, placeholder: "z. B. Fenster offen", autocomplete: "off" });
+  const f = entitaetFeld("regel", r.entity, r.wert, "Such nach einem Gerät, Sensor oder Schalter.");
+  const bedingung = auswahlFeld("f-bedingung", BEDINGUNG, r.bedingung);
+  bedingung.setAttribute("aria-label", "Bedingung");
+  const dauer = zahl("f-dauer", r.dauer, 0, 1440);
+  const aktiv = el("input", { type: "checkbox", checked: r.aktiv });
+  const zeichne = () => {
+    f.zustand.hidden = bedingung.value === "aendert";
+    f.zustand.placeholder = ["ueber", "unter"].includes(bedingung.value) ? "Zahl, z. B. 21,5" : "Zustand, z. B. on";
+  };
+  bedingung.addEventListener("change", zeichne);
+  zeichne();
+  return {
+    name,
+    entity: f.wert,
+    knoten: el("div", {},
+      feld("Name", "f-regelname", name),
+      feld("Wenn", "f-regel", f.eingabe, ...f.extra, bedingung, f.zustand),
+      feld("Erst nach … Minuten", "f-dauer", dauer, el("span", { className: "leise klein" }, "Nur senden, wenn es so lange dabei bleibt. 0 heißt: sofort.")),
+      el("label", { className: "haken" }, aktiv, "Regel eingeschaltet")),
+    wert: () => ({
+      name: name.value.trim(), entity: f.wert(), bedingung: bedingung.value,
+      wert: bedingung.value === "aendert" ? "" : f.zustand.value.trim(), dauer: Number(dauer.value) || 0, aktiv: aktiv.checked,
     }),
   };
 }
@@ -410,10 +553,13 @@ function nachrichtDialog(m) {
     ...["titel", "nachricht"].filter((f) => m.aufrufe.some((a) => a[f])),
     ...m.aufrufe.flatMap((a) => a.werte),
   ])];
-  const name = m.meldung ? `${m.name}: ${m.meldung}` : m.name;
+  const neu = m.schluessel === null;
+  const regel = m.regel && regelFeld(m.regel);
+  const name = neu ? "Neue Regel" : m.meldung ? `${m.name}: ${m.meldung}` : m.name;
+  const ersatzTitel = () => regel ? regel.name.value.trim() || "Neue Regel" : m.name;
 
   const vorschau = el("div", { className: "vorschau", "aria-label": "Vorschau" });
-  const titelFeld = el("input", { id: "f-titel", value: e.titel, placeholder: aus.titel || m.name, oninput: zeichne });
+  const titelFeld = el("input", { id: "f-titel", value: e.titel, placeholder: aus.titel || m.name || "Name der Regel", oninput: zeichne });
   const textFeld = el("textarea", { id: "f-text", value: e.nachricht, placeholder: aus.nachricht || "Text der Nachricht", oninput: zeichne });
   let zuletzt = textFeld;
   for (const f of [titelFeld, textFeld]) f.addEventListener("focus", () => { zuletzt = f; });
@@ -427,7 +573,7 @@ function nachrichtDialog(m) {
   }
   function zeichne() {
     const vonAutomation = (text) => istVorlage(text) ? "Wird von der Automation ausgefüllt" : text;
-    const titel = titelFeld.value ? fuelle(titelFeld.value) : vonAutomation(aus.titel || m.name);
+    const titel = titelFeld.value ? fuelle(titelFeld.value) : vonAutomation(aus.titel || ersatzTitel());
     const text = textFeld.value ? fuelle(textFeld.value) : vonAutomation(aus.nachricht || (titelFeld.value ? "" : "Noch kein Text"));
     vorschau.replaceChildren(bild(e.icon, name), el("div", {}, el("strong", {}, titel), text));
   }
@@ -514,9 +660,11 @@ function nachrichtDialog(m) {
     name: m.name, meldung: m.meldung,
   });
 
+  regel?.name.addEventListener("input", zeichne);
   zeichne();
   oeffne(name, el("div", {},
     vorschau,
+    regel?.knoten,
     feld("Empfänger", null, empfaengerArt, wahl.knoten),
     feld("Priorität", null, prio, prioText),
     feld("Icon", null, iconWahl,
@@ -542,24 +690,31 @@ function nachrichtDialog(m) {
       onclick: (ev) => mache(ev.target, async () => {
         const fest = (text) => text && !istVorlage(text) ? text : undefined;
         const r = await rufe("meldung_testen", {
-          daten: daten(), titel: fest(aus.titel) ?? m.name, nachricht: fest(aus.nachricht) ?? "Probe",
+          daten: { ...daten(), name: ersatzTitel() }, titel: fest(aus.titel) ?? ersatzTitel(), nachricht: fest(aus.nachricht) ?? "Probe",
           ...(fest(aus.url) && { url: aus.url }),
           ...(aus.wichtigkeit in PRIO && { wichtigkeit: aus.wichtigkeit }),
+          ...(regel?.entity() && { entity: regel.entity() }),
         });
         hinweis(ergebnisText(r));
       }),
     }, "Probe senden"),
-    m.eingestellt && el("button", {
+    (m.eingestellt || m.regel) && !neu && el("button", {
       type: "button", className: "weg",
       onclick: (ev) => mache(ev.target, async () => {
-        if (!confirm(m.gefunden ? "Alle Einstellungen dieser Nachricht zurücksetzen?" : "Diese Einstellungen löschen?")) return;
-        await rufe("meldung_loeschen", { schluessel: m.schluessel });
+        const frage = m.regel ? `Regel „${m.name}“ löschen?` : m.gefunden ? "Alle Einstellungen dieser Nachricht zurücksetzen?" : "Diese Einstellungen löschen?";
+        if (!confirm(frage)) return;
+        if (m.regel) await rufe("regel_loeschen", { regel: m.quelle.slice(6) });
+        else await rufe("meldung_loeschen", { schluessel: m.schluessel });
         dialog.close();
         await lade();
       }),
-    }, m.gefunden ? "Zurücksetzen" : "Löschen"),
+    }, m.gefunden && !m.regel ? "Zurücksetzen" : "Löschen"),
   ], async () => {
-    await rufe("meldung_speichern", { schluessel: m.schluessel, daten: daten() });
+    if (regel) {
+      const { name: _, meldung: __, ...rest } = daten();
+      await rufe("regel_speichern", { ...(!neu && { regel: m.quelle.slice(6) }), ausloeser: regel.wert(), daten: rest });
+      merker.setze([...new Set([...merker.lies(), "regel"])]);
+    } else await rufe("meldung_speichern", { schluessel: m.schluessel, daten: daten() });
     hinweis("Gespeichert.");
   });
 }
@@ -762,6 +917,7 @@ function icons() {
 
 function schreiben() {
   if (!stand.empfaenger.length) return [leereGeraete()];
+  const schnelle = Object.entries(stand.schnell);
   const wahl = empfaengerWahl([]);
   const titel = el("input", { id: "w-titel", placeholder: "Nachricht" });
   const text = el("textarea", { id: "w-text", placeholder: "z. B. Essen ist fertig" });
@@ -770,15 +926,42 @@ function schreiben() {
   const erklaerung = el("span", { className: "leise klein" }, PRIO_ERKLAERUNG[prio]);
   const link = linkFeld("", "");
   const knopf = el("button", { className: "wichtig" }, "Senden");
-  return [karte("Nachricht schreiben", null, el("form", {
+  const daten = () => ({
+    empfaenger: wahl.wert(), titel: titel.value, nachricht: text.value, wichtigkeit: prio, icon, url: link.wert(),
+  });
+  const pruefe = () => { if (!wahl.wert().length) throw new Error("Bitte mindestens einen Empfänger wählen."); };
+  const merken = el("button", {
+    type: "button",
+    onclick: () => mache(merken, async () => {
+      pruefe();
+      if (!titel.value.trim() && !text.value.trim()) throw new Error(FEHLER.text_leer);
+      const name = prompt("Wie soll der Knopf heißen?", (titel.value.trim() || text.value.trim()).slice(0, 60));
+      if (!name?.trim()) return;
+      await rufe("schnell_speichern", { daten: { name, ...daten() } });
+      await lade();
+      hinweis("Schnellnachricht gespeichert.");
+    }),
+  }, "Als Schnellnachricht speichern");
+  return [schnelle.length > 0 && karte("Schnellnachrichten", null, ...schnelle.map(([id, s]) => el("div", { className: "zeile" },
+    bild(s.icon, s.name),
+    el("span", { className: "mitte" }, el("span", { className: "titel" }, s.name),
+      el("span", { className: "leise klein" }, `An ${empfaengerText(s.empfaenger) || "niemanden"}`)),
+    el("span", { className: "reihe" },
+      el("button", { "aria-label": `${s.name} senden`, onclick: (ev) => mache(ev.target, async () => hinweis(ergebnisText(await rufe("schnell_senden", { schnell: id })))) }, "Senden"),
+      el("button", {
+        className: "weg", "aria-label": `${s.name} löschen`,
+        onclick: (ev) => mache(ev.target, async () => {
+          if (!confirm(`Schnellnachricht „${s.name}“ löschen?`)) return;
+          await rufe("schnell_loeschen", { schnell: id });
+          await lade();
+        }),
+      }, "Löschen"))))), karte("Nachricht schreiben", null, el("form", {
     className: "innen", noValidate: true,
     onsubmit: (ev) => {
       ev.preventDefault();
       mache(knopf, async () => {
-        if (!wahl.wert().length) throw new Error("Bitte mindestens einen Empfänger wählen.");
-        const r = await rufe("schreiben", {
-          empfaenger: wahl.wert(), titel: titel.value, nachricht: text.value, wichtigkeit: prio, icon, url: link.wert(),
-        });
+        pruefe();
+        const r = await rufe("schreiben", daten());
         text.value = titel.value = "";
         hinweis(ergebnisText(r));
       });
@@ -791,7 +974,7 @@ function schreiben() {
     el("details", {}, el("summary", {}, "Icon und Link"),
       feld("Icon", null, iconFeld("", (datei) => { icon = datei; })),
       feld("Beim Antippen öffnen", null, link.knoten)),
-    knopf))];
+    el("div", { className: "reihe" }, knopf, merken)))];
 }
 
 /* ---- User ---- */
@@ -893,7 +1076,8 @@ const STATUS = {
   gesendet: ["gut", "Gesendet"], teilweise: ["warnung", "Teilweise"], fehler: ["schlecht", "Fehler"],
   wartet: ["warnung", "Aufgehoben"], unterdrueckt: ["", "Nicht gesendet"],
 };
-const filter = { text: "", user: "", name: "", status: "" };
+const filter = { text: "", user: "", name: "", status: "", prio: "", zeit: "" };
+const ZEITRAUM = { "": "Jeder Zeitraum", 1: "Letzte 24 Stunden", 7: "Letzte 7 Tage", 30: "Letzte 30 Tage" };
 const uhrzeit = (zeit) => new Date(zeit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
 
 function verlaufZeile(v) {
@@ -932,10 +1116,12 @@ function verlauf() {
   const auf = { ruhe: "nach der Ruhezeit", heim: "beim Heimkommen", jemand: "sobald jemand zuhause ist" };
   const liste = el("div", {});
   const zeichne = () => {
-    const worte = filter.text.toLocaleLowerCase("de").split(/\s+/).filter(Boolean);
+    const ab = filter.zeit ? Date.now() - filter.zeit * 86400000 : 0;
     const treffer = stand.verlauf.filter((v) => (!filter.user || v.user?.includes(filter.user))
       && (!filter.name || v.name === filter.name) && (!filter.status || v.status === filter.status)
-      && worte.every((w) => [v.titel, v.nachricht, v.name, ...v.empfaenger].join(" ").toLocaleLowerCase("de").includes(w)));
+      && (!filter.prio || v.wichtigkeit === filter.prio) && new Date(v.zeit) >= ab
+      && passt(filter.text, v.titel, v.nachricht, v.name, v.meldung, v.empfaenger, v.wartet, Object.entries(v.fehler ?? {}),
+        STATUS[v.status]?.[1], GRUND[v.grund], PRIO[v.wichtigkeit], uhrzeit(v.zeit)));
     liste.replaceChildren(...(treffer.length ? treffer.map(verlaufZeile)
       : [el("p", { className: "innen" }, stand.verlauf.length ? "Keine passenden Nachrichten." : "Noch keine Nachrichten.")]));
   };
@@ -950,7 +1136,9 @@ function verlauf() {
   const leiste = el("div", { className: "filter" },
     el("input", { type: "search", "aria-label": "Verlauf durchsuchen", placeholder: "Suchen", value: filter.text, oninput: (ev) => { filter.text = ev.target.value; zeichne(); } }),
     stand.user.length > 0 && waehler("User", "user", { "": "Alle User", ...Object.fromEntries(stand.user.map((u) => [u.kuerzel, u.name])) }),
-    waehler("Automation", "name", { "": "Alle Automationen", ...Object.fromEntries(namen.map((n) => [n, n])) }),
+    waehler("Automation", "name", { "": "Alle Quellen", ...Object.fromEntries(namen.map((n) => [n, n])) }),
+    waehler("Priorität", "prio", { "": "Jede Priorität", ...PRIO }),
+    waehler("Zeitraum", "zeit", ZEITRAUM),
     waehler("Status", "status", { "": "Jeder Status", ...Object.fromEntries(Object.entries(STATUS).map(([k, [, t]]) => [k, t])) }));
   zeichne();
   return [
@@ -1015,6 +1203,17 @@ function sicherungKarte() {
 
 /* ---- Einstellungen ---- */
 
+function barkZeile() {
+  const b = stand.bark;
+  const text = el("span", { className: "leise klein" }, b.geprueft ? [
+    b.erreichbar ? `Antwortet${b.antwortzeit !== null ? ` in ${b.antwortzeit} ms` : ""}` : b.fehler,
+    `${b.erreichbar ? "erreichbar" : "gestört"} seit ${uhrzeit(b.seit)}`, `geprüft ${uhrzeit(b.geprueft)}`,
+  ].join(" · ") : "Wird gerade geprüft.");
+  return el("div", { className: "feld" }, el("div", { className: "reihe" },
+    el("span", { className: `status ${b.erreichbar ? "gut" : b.erreichbar === false ? "schlecht" : ""}` }, b.erreichbar ? "Erreichbar" : b.erreichbar === false ? "Nicht erreichbar" : "Unbekannt"),
+    el("button", { type: "button", onclick: (ev) => mache(ev.target, async () => { stand.bark = await rufe("bark_pruefen"); zeige(); }) }, "Jetzt prüfen")), text);
+}
+
 function einstellungen() {
   const o = stand.optionen;
   const adresse = el("input", { id: "s-adresse", type: "url", value: stand.bark_url, placeholder: "https://bark.example.com" });
@@ -1037,7 +1236,7 @@ function einstellungen() {
   const gewaehlt = (knoten) => [...knoten.querySelectorAll(":checked")].map((x) => x.value);
 
   return [
-    formular("Bark-Server", () => rufe("server", { bark_url: adresse.value }), feld("Adresse", "s-adresse", adresse)),
+    formular("Bark-Server", () => rufe("server", { bark_url: adresse.value }), stand.bark_url && barkZeile(), feld("Adresse", "s-adresse", adresse)),
     formular("Standardempfänger", () => rufe("optionen", { daten: { standard_empfaenger: alle ? null : wahl.wert() } }),
       el("p", { className: "leise klein" }, "Bekommen jede Nachricht, für die du keine eigenen Empfänger gewählt hast."),
       el("div", { className: "feld" },

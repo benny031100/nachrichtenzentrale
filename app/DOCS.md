@@ -9,6 +9,21 @@ in der App stellst du sie ein. Nachrichten kommen auch an, wenn die App gerade n
 2. App starten und in der Seitenleiste „Nachrichten“ öffnen.
 3. Adresse des Bark-Servers eintragen, dann unter „User“ die User anlegen und ihre Geräte hinzufügen.
 
+## Eigene Regeln
+
+Unter „Nachrichten“ legst du mit „Neue Regel“ eine Nachricht ohne Automation an: Entität suchen,
+Bedingung wählen (wird zu, ist nicht mehr, steigt über, fällt unter, ändert sich) und auf Wunsch eine
+Dauer angeben. Im Text gibt es die Platzhalter `{name}`, `{zustand}`, `{vorher}` und `{uhrzeit}`.
+Alle übrigen Einstellungen sind dieselben wie bei Automationen. Neustarts und kurze Ausfälle eines
+Geräts lösen nichts aus. Eine laufende Dauer beginnt nach einem Neustart erst beim nächsten Wechsel.
+
+## Schnellnachrichten und Dashboard-Karte
+
+Unter „Schreiben“ speicherst du häufige Nachrichten als Schnellnachricht. Die Karte „Nachrichtenzentrale“
+zeigt sie auf dem Dashboard, zusammen mit Bark-Status, ausstehenden Nachrichten und Verlauf: Dashboard
+bearbeiten > Karte hinzufügen > „Nachrichtenzentrale“. Alle angemeldeten Benutzer von Home Assistant sehen
+die Karte und können Schnellnachrichten senden, verwerfen können nur Administratoren.
+
 ## Nachrichten einstellen
 
 Jede Automation und jedes Skript mit der Aktion „Nachricht senden“ erscheint von selbst.

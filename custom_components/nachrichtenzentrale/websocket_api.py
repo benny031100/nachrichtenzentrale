@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from types import MappingProxyType
 from typing import Any
+from uuid import uuid4
 
 import voluptuous as vol
 
@@ -18,8 +19,10 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import async_get_integration
 
+from .ausloeser import ART_REGEL, REGEL_SCHEMA, werte as regel_werte
 from .config_flow import neues_kuerzel, pruefe_bark, pruefe_empfaenger
 from .const import (
     ACTIVE,
@@ -29,10 +32,12 @@ from .const import (
     ART_BARK,
     CONF_ANWESENHEIT,
     CONF_ART,
+    CONF_AUSLOESER,
     CONF_BARK_KEY,
     CONF_BARK_URL,
     CONF_DIENST,
     CONF_EMPFAENGER,
+    CONF_ENTITY,
     CONF_ERINNERN,
     CONF_ERINNERN_MAX,
     CONF_ERLEDIGT_ENTITY,
@@ -54,6 +59,7 @@ from .const import (
     CONF_RUHE_BIS,
     CONF_RUHE_VON,
     CONF_RUHEZEIT,
+    CONF_SCHNELL,
     CONF_SPERRE,
     CONF_SPERRE_ART,
     CONF_STANDARD_EMPFAENGER,
@@ -66,6 +72,7 @@ from .const import (
     ERSETZEN_ARTEN,
     RUHE_MODI,
     RUHE_NORMAL,
+    SIGNAL_GEAENDERT,
     SPERRE_ARTEN,
     STANDARD_MELDUNG,
     SUB_EMPFAENGER,
@@ -133,6 +140,22 @@ OPTIONEN_SCHEMA = vol.Schema(
     }
 )
 
+SCHREIBEN_FELDER = {
+    vol.Required(CONF_EMPFAENGER): [cv.string],
+    vol.Optional("titel", default=""): cv.string,
+    vol.Optional("nachricht", default=""): cv.string,
+    vol.Optional(CONF_WICHTIGKEIT, default=ACTIVE): vol.In(WICHTIGKEITEN),
+    vol.Optional(CONF_LINK, default=""): cv.string,
+    vol.Optional(CONF_ICON, default=""): ICON_FELD,
+}
+SCHNELL_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_NAME): vol.All(
+            cv.string, vol.Strip, vol.Length(min=1, max=60)
+        ),
+        **SCHREIBEN_FELDER,
+    }
+)
 USER_FELDER = {
     vol.Required(CONF_NAME): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=60)),
     vol.Optional(CONF_PERSON, default=""): vol.Any("", cv.entity_domain("person")),
@@ -150,6 +173,9 @@ SICHERUNG_SCHEMA = vol.Schema(
             vol.All(cv.string, vol.Length(min=2, max=300)): MELDUNG_SCHEMA
         },
         vol.Required(CONF_USER): {cv.slug: USER_FELDER},
+        # Erst ab Version 3 enthalten
+        vol.Optional(CONF_AUSLOESER): {cv.slug: REGEL_SCHEMA},
+        vol.Optional(CONF_SCHNELL): {cv.slug: SCHNELL_SCHEMA},
         vol.Required("geraete"): [
             {
                 vol.Required(CONF_KUERZEL): cv.slug,
@@ -191,10 +217,11 @@ async def _warte_auf_zentrale(hass: HomeAssistant) -> Zentrale | None:
     return None
 
 
-def _befehl(name: str, felder: dict[Any, Any], handler: Handler) -> tuple[Any, ...]:
-    """Befehl mit gemeinsamer Fehlerbehandlung, nur für Administratoren."""
+def _befehl(
+    name: str, felder: dict[Any, Any], handler: Handler, *, fuer_alle: bool = False
+) -> tuple[Any, ...]:
+    """Befehl mit gemeinsamer Fehlerbehandlung, normal nur für Administratoren."""
 
-    @websocket_api.require_admin
     @websocket_api.async_response
     async def ausfuehren(
         hass: HomeAssistant,
@@ -215,7 +242,54 @@ def _befehl(name: str, felder: dict[Any, Any], handler: Handler) -> tuple[Any, .
     schema = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
         {vol.Required("type"): typ, **felder}
     )
+    if not fuer_alle:
+        ausfuehren = websocket_api.require_admin(ausfuehren)
     return typ, ausfuehren, schema
+
+
+def _ausstehend(zentrale: Zentrale) -> dict[str, Any]:
+    """Aufgehobene Nachrichten und laufende Erinnerungen."""
+    return {
+        "wartend": [
+            {
+                "id": w["id"],
+                "auf": w["auf"],
+                "zeit": w["erstellt"],
+                "titel": w["nachricht"]["titel"],
+                "nachricht": w["nachricht"]["text"],
+                "geraete": [zentrale.anzeige(z) for z in zentrale.ziele(w["ziele"])],
+            }
+            for w in zentrale.warteliste.wartend
+        ],
+        "erinnerungen": [
+            {
+                "id": e["id"],
+                "zeit": e["naechste"],
+                "uebrig": e["uebrig"],
+                "titel": e["nachricht"]["titel"],
+                "nachricht": e["nachricht"]["text"],
+            }
+            for e in zentrale.warteliste.erinnerungen
+        ],
+    }
+
+
+def _verlauf(zentrale: Zentrale, anzahl: int | None = None) -> list[dict[str, Any]]:
+    return [
+        {k: v for k, v in e.items() if k != "erneut"} | {"erneut": "erneut" in e}
+        for e in zentrale.verlauf[:anzahl]
+    ]
+
+
+def _regel(
+    hass: HomeAssistant, zentrale: Zentrale, quelle_id: str
+) -> dict[str, Any] | None:
+    """Eigene Regel mit dem lesbaren Namen ihrer Entität."""
+    regel = zentrale.option(CONF_AUSLOESER).get(quelle_id.removeprefix(f"{ART_REGEL}:"))
+    if regel is None:
+        return None
+    state = hass.states.get(regel[CONF_ENTITY])
+    return {**regel, "entity_name": state.name if state else None}
 
 
 async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str, Any]:
@@ -233,7 +307,7 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
     }
     gespeichert = zentrale.meldungen
     meldungen: dict[str, dict[str, Any]] = {}
-    for quelle in zentrale.quellen.alle():
+    for quelle in zentrale.alle_quellen():
         aufrufe = [a for a in quelle.aufrufe if not a.dynamisch]
         if len(aufrufe) < len(quelle.aufrufe):
             # Berechnete Namen kennen wir erst, wenn sie einmal gesendet wurden.
@@ -255,6 +329,7 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
                     "name": quelle.name,
                     "aktiv": quelle.aktiv,
                     "meldung": aufruf.meldung,
+                    "regel": _regel(hass, zentrale, quelle.id),
                     "gefunden": True,
                     "eingestellt": key in gespeichert,
                     "einstellungen": zentrale.regeln(quelle, aufruf.meldung),
@@ -281,6 +356,9 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
     return {
         "version": str((await async_get_integration(hass, DOMAIN)).version),
         "bark_url": zentrale.entry.data.get(CONF_BARK_URL, ""),
+        "bark": zentrale.bark,
+        "regeln": zentrale.option(CONF_AUSLOESER),
+        "schnell": zentrale.option(CONF_SCHNELL),
         "optionen": optionen,
         "empfaenger": [
             {
@@ -301,34 +379,11 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
             for k, daten in zentrale.user.items()
         ],
         "meldungen": list(meldungen.values()),
-        "wartend": [
-            {
-                "id": w["id"],
-                "auf": w["auf"],
-                "zeit": w["erstellt"],
-                "titel": w["nachricht"]["titel"],
-                "nachricht": w["nachricht"]["text"],
-                "geraete": [zentrale.anzeige(z) for z in zentrale.ziele(w["ziele"])],
-            }
-            for w in zentrale.warteliste.wartend
-        ],
-        "erinnerungen": [
-            {
-                "id": e["id"],
-                "zeit": e["naechste"],
-                "uebrig": e["uebrig"],
-                "titel": e["nachricht"]["titel"],
-                "nachricht": e["nachricht"]["text"],
-            }
-            for e in zentrale.warteliste.erinnerungen
-        ],
+        **_ausstehend(zentrale),
         "icons": await hass.async_add_executor_job(liste, icon_ordner(hass)),
         "icon_url": ICON_URL,
         "icon_adresse": zentrale.basis() is not None,
-        "verlauf": [
-            {k: v for k, v in e.items() if k != "erneut"} | {"erneut": "erneut" in e}
-            for e in zentrale.verlauf
-        ],
+        "verlauf": _verlauf(zentrale),
         "dienste": sorted(
             f"notify.{name}"
             for name in hass.services.async_services_for_domain("notify")
@@ -428,6 +483,9 @@ async def _meldung_testen(
 ) -> dict[str, Any]:
     """Probe mit den Einstellungen aus dem Formular, ohne sie zu speichern."""
     daten = msg["daten"]
+    werte = None
+    if entity_id := msg.get(CONF_ENTITY):
+        werte = regel_werte(hass, hass.states.get(entity_id), None)
     # Eine Probe soll immer sofort ankommen.
     regeln = {
         **STANDARD_MELDUNG,
@@ -443,6 +501,7 @@ async def _meldung_testen(
         text=msg.get("nachricht", ""),
         url=msg.get("url"),
         wichtigkeit=msg.get("wichtigkeit"),
+        werte=werte,
         regeln=regeln,
     )
 
@@ -484,11 +543,8 @@ async def _user_loeschen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> 
     zentrale.raeume_auf()
 
 
-async def _schreiben(
-    hass: HomeAssistant, zentrale: Zentrale, msg: dict
-) -> dict[str, Any]:
-    """Selbst geschriebene Nachricht verschicken."""
-    titel, text = msg["titel"].strip(), msg["nachricht"].strip()
+async def _async_schicke(zentrale: Zentrale, daten: dict[str, Any]) -> dict[str, Any]:
+    titel, text = daten["titel"].strip(), daten["nachricht"].strip()
     if not titel and not text:
         raise Abgelehnt("text_leer")
     return await zentrale.async_direkt(
@@ -496,12 +552,124 @@ async def _schreiben(
             text=text or titel,
             titel=titel or "Nachricht",
             gruppe="Selbst geschrieben",
-            stufe=msg[CONF_WICHTIGKEIT],
-            url=msg[CONF_LINK].strip() or None,
-            icon=msg[CONF_ICON] or None,
+            stufe=daten[CONF_WICHTIGKEIT],
+            url=daten[CONF_LINK].strip() or None,
+            icon=daten[CONF_ICON] or None,
         ),
-        msg[CONF_EMPFAENGER],
+        daten[CONF_EMPFAENGER],
     )
+
+
+async def _schreiben(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> dict[str, Any]:
+    """Selbst geschriebene Nachricht verschicken."""
+    return await _async_schicke(zentrale, msg)
+
+
+async def _schnell_speichern(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> str:
+    daten = msg["daten"]
+    if not daten["titel"].strip() and not daten["nachricht"].strip():
+        raise Abgelehnt("text_leer")
+    schnell_id = msg.get("schnell") or uuid4().hex[:12]
+    zentrale.setze_optionen(
+        **{CONF_SCHNELL: {**zentrale.option(CONF_SCHNELL), schnell_id: daten}}
+    )
+    return schnell_id
+
+
+async def _schnell_loeschen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> None:
+    alle = zentrale.option(CONF_SCHNELL)
+    zentrale.setze_optionen(
+        **{CONF_SCHNELL: {k: s for k, s in alle.items() if k != msg["schnell"]}}
+    )
+
+
+async def _schnell_senden(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> dict[str, Any]:
+    if (daten := zentrale.option(CONF_SCHNELL).get(msg["schnell"])) is None:
+        raise Abgelehnt("unbekannt")
+    return await _async_schicke(zentrale, daten)
+
+
+async def _regel_speichern(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> str:
+    """Regel und Einstellungen ihrer Nachricht zusammen speichern."""
+    alle = zentrale.option(CONF_AUSLOESER)
+    if (regel_id := msg.get("regel")) is not None and regel_id not in alle:
+        raise Abgelehnt("unbekannt")
+    try:
+        regel = REGEL_SCHEMA(msg["ausloeser"])
+    except vol.MultipleInvalid as err:
+        raise Abgelehnt(_fehlercode(err)) from err
+    except vol.Invalid as err:
+        raise Abgelehnt(_fehlercode(err)) from err
+    regel_id = regel_id or uuid4().hex[:12]
+    key = schluessel(f"{ART_REGEL}:{regel_id}", None)
+    zentrale.setze_optionen(**{CONF_AUSLOESER: {**alle, regel_id: regel}})
+    zentrale.setze_meldung(
+        key, {**STANDARD_MELDUNG, **msg["daten"], "name": regel[CONF_NAME]}
+    )
+    return regel_id
+
+
+def _fehlercode(err: vol.Invalid) -> str:
+    """Verständlicher Fehler für das Feld, das nicht stimmt."""
+    text = str(getattr(err, "errors", [err])[0])
+    if "wert_keine_zahl" in text:
+        return "wert_keine_zahl"
+    if "wert_leer" in text:
+        return "wert_leer"
+    if CONF_ENTITY in text:
+        return "entity_fehlt"
+    return "name_leer" if CONF_NAME in text else "invalid_format"
+
+
+async def _regel_loeschen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> None:
+    alle = zentrale.option(CONF_AUSLOESER)
+    if msg["regel"] not in alle:
+        raise Abgelehnt("unbekannt")
+    zentrale.setze_optionen(
+        **{CONF_AUSLOESER: {k: r for k, r in alle.items() if k != msg["regel"]}}
+    )
+    zentrale.setze_meldung(schluessel(f"{ART_REGEL}:{msg['regel']}", None), None)
+
+
+async def _bark_pruefen(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> dict[str, Any]:
+    await zentrale.async_pruefe_bark()
+    return zentrale.bark
+
+
+async def _karte(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str, Any]:
+    """Alles für die Dashboard-Karte, ohne Einstellungen."""
+    return {
+        "bark": zentrale.bark if zentrale.entry.data.get(CONF_BARK_URL) else None,
+        "schnell": [
+            {"id": k, CONF_NAME: s[CONF_NAME], CONF_ICON: s[CONF_ICON]}
+            for k, s in zentrale.option(CONF_SCHNELL).items()
+        ],
+        **_ausstehend(zentrale),
+        "verlauf": _verlauf(zentrale, msg["anzahl"]),
+        "icon_url": ICON_URL,
+    }
+
+
+@callback
+def _abo(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Der Dashboard-Karte melden, wenn sich etwas ändert."""
+
+    @callback
+    def geaendert() -> None:
+        connection.send_event(msg["id"])
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_GEAENDERT, geaendert
+    )
+    connection.send_result(msg["id"])
 
 
 async def _erneut(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str, Any]:
@@ -552,6 +720,8 @@ async def _sichern(
         "optionen": {str(k): zentrale.option(str(k)) for k in OPTIONEN_SCHEMA.schema},
         CONF_MELDUNGEN: zentrale.meldungen,
         CONF_USER: zentrale.user,
+        CONF_AUSLOESER: zentrale.option(CONF_AUSLOESER),
+        CONF_SCHNELL: zentrale.option(CONF_SCHNELL),
         "geraete": [
             {
                 CONF_KUERZEL: kuerzel,
@@ -601,6 +771,7 @@ async def _einspielen(
             **entry.options,
             **daten["optionen"],
             CONF_USER: {**zentrale.user, **daten[CONF_USER]},
+            **{k: daten[k] for k in (CONF_AUSLOESER, CONF_SCHNELL) if k in daten},
             CONF_MELDUNGEN: {
                 key: {**STANDARD_MELDUNG, **m}
                 for key, m in daten[CONF_MELDUNGEN].items()
@@ -677,6 +848,7 @@ def async_registrieren(hass: HomeAssistant) -> None:
                 vol.Optional("nachricht"): text,
                 vol.Optional("url"): text,
                 vol.Optional("wichtigkeit"): vol.In(WICHTIGKEITEN),
+                vol.Optional(CONF_ENTITY): cv.entity_id,
             },
             _meldung_testen,
         ),
@@ -686,17 +858,46 @@ def async_registrieren(hass: HomeAssistant) -> None:
             _user_speichern,
         ),
         _befehl("user_loeschen", {vol.Required(CONF_KUERZEL): text}, _user_loeschen),
+        _befehl("schreiben", SCHREIBEN_FELDER, _schreiben),
         _befehl(
-            "schreiben",
+            "schnell_speichern",
+            {vol.Optional("schnell"): cv.slug, vol.Required("daten"): SCHNELL_SCHEMA},
+            _schnell_speichern,
+        ),
+        _befehl("schnell_loeschen", {vol.Required("schnell"): text}, _schnell_loeschen),
+        _befehl(
+            "schnell_senden",
+            {vol.Required("schnell"): text},
+            _schnell_senden,
+            fuer_alle=True,
+        ),
+        _befehl(
+            "regel_speichern",
             {
-                vol.Required(CONF_EMPFAENGER): [text],
-                vol.Optional("titel", default=""): text,
-                vol.Optional("nachricht", default=""): text,
-                vol.Optional(CONF_WICHTIGKEIT, default=ACTIVE): vol.In(WICHTIGKEITEN),
-                vol.Optional(CONF_LINK, default=""): text,
-                vol.Optional(CONF_ICON, default=""): ICON_FELD,
+                vol.Optional("regel"): text,
+                vol.Required("ausloeser"): dict,
+                vol.Required("daten"): MELDUNG_SCHEMA,
             },
-            _schreiben,
+            _regel_speichern,
+        ),
+        _befehl("regel_loeschen", {vol.Required("regel"): text}, _regel_loeschen),
+        _befehl("bark_pruefen", {}, _bark_pruefen),
+        _befehl(
+            "karte",
+            {
+                vol.Optional("anzahl", default=5): vol.All(
+                    vol.Coerce(int), vol.Range(min=0, max=50)
+                )
+            },
+            _karte,
+            fuer_alle=True,
+        ),
+        (
+            f"{DOMAIN}/abo",
+            _abo,
+            websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+                {vol.Required("type"): f"{DOMAIN}/abo"}
+            ),
         ),
         _befehl("erneut", {vol.Required("eintrag"): text}, _erneut),
         _befehl("verwerfen", {vol.Required("eintrag"): text}, _verwerfen),

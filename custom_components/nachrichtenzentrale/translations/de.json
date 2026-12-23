@@ -113,6 +113,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "bark_server": {
+        "name": "Bark-Server"
+      }
+    },
     "button": {
       "test": {
         "name": "Testnachricht"

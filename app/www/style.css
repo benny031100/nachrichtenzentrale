@@ -21,7 +21,8 @@ header {
   position: sticky; top: 0; z-index: 2; background: var(--flaeche);
   border-bottom: 1px solid var(--rand); padding: 14px 20px 0;
 }
-h1 { font-size: 1.25rem; margin: 0 0 8px; }
+h1 { font-size: 1.25rem; margin: 0; }
+.titelzeile { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 h2 { font-size: 1.05rem; margin: 0; }
 h3 { font-size: .95rem; margin: 0 0 8px; }
 p { margin: 0 0 12px; }
@@ -145,6 +146,29 @@ summary { padding: 14px 0; }
 .iconliste button:hover { background: var(--feld); }
 .iconliste button[aria-selected=true] { background: var(--akzent-zart); color: var(--akzent); font-weight: 600; }
 .iconliste button:focus-visible { outline-offset: -2px; }
+.status { display: inline-flex; align-items: center; gap: 8px; font-size: .875rem; color: var(--leise); }
+.status::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--leise); flex: none; }
+.status.gut::before { background: var(--gruen); }
+.status.schlecht { color: var(--rot); font-weight: 600; }
+.status.schlecht::before { background: var(--rot); }
+.stapel { display: grid; gap: 10px; }
+.stapel > * { min-width: 0; }
+.leiste { display: flex; flex-wrap: wrap; gap: 8px; }
+.leiste input { flex: 1 1 220px; width: auto; }
+details.gruppe { border: 1px solid var(--rand); padding: 0; }
+.gruppe > .kopf { padding: 12px 44px 12px 16px; position: relative; list-style: none; min-height: 48px; }
+.gruppe > .kopf::-webkit-details-marker { display: none; }
+.gruppe > .kopf:hover { background: var(--feld); }
+.gruppe > .kopf:focus-visible { outline-offset: -3px; }
+.gruppe > .kopf::after {
+  content: ""; position: absolute; right: 20px; top: 50%; width: 9px; height: 9px; translate: 0 -70%; rotate: 45deg;
+  border: solid var(--leise); border-width: 0 2px 2px 0;
+}
+.gruppe[open] > .kopf::after { translate: 0 -20%; rotate: 225deg; }
+.gruppe > p.innen { margin: 0; padding-top: 12px; border-top: 1px solid var(--rand); }
+.gruppe .kopf h2 { overflow-wrap: anywhere; min-width: 0; }
+.gruppe .kopf .reihe { flex: none; flex-wrap: nowrap; }
 @media (max-width: 600px) {
+  .gruppe > .kopf { flex-direction: column; align-items: flex-start; gap: 2px; }
   .zeile:has(> .reihe) { flex-wrap: wrap; }
 }

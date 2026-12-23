@@ -5,7 +5,13 @@ from __future__ import annotations
 from homeassistant.const import Platform
 
 DOMAIN = "nachrichtenzentrale"
-PLATFORMS = [Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
+SIGNAL_GEAENDERT = f"{DOMAIN}_geaendert"
 
 SUB_EMPFAENGER = "empfaenger"
 SUB_KATEGORIE = "kategorie"  # nur noch für die Umstellung von Version 1
@@ -20,6 +26,15 @@ CONF_VERLAUF_MAX = "verlauf_max"
 CONF_STANDARD_EMPFAENGER = "standard_empfaenger"
 CONF_MELDUNGEN = "meldungen"
 CONF_USER = "user"
+CONF_AUSLOESER = "ausloeser"  # eigene Regeln, nach ID
+CONF_SCHNELL = "schnell"  # Schnellnachrichten, nach ID
+
+# Eigene Regel
+CONF_ENTITY = "entity"
+CONF_BEDINGUNG = "bedingung"
+CONF_WERT = "wert"
+CONF_DAUER = "dauer"  # Minuten
+CONF_AKTIV = "aktiv"
 
 # User (in den Optionen, nach Kürzel)
 CONF_PERSON = "person"
@@ -110,6 +125,8 @@ STANDARD_OPTIONEN = {
     CONF_STANDARD_EMPFAENGER: None,
     CONF_MELDUNGEN: {},
     CONF_USER: {},
+    CONF_AUSLOESER: {},
+    CONF_SCHNELL: {},
 }
 # None oder leer: Es gilt, was die Automation mitgibt.
 STANDARD_MELDUNG = {

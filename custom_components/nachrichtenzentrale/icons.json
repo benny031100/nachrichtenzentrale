@@ -1,5 +1,8 @@
 {
   "entity": {
+    "binary_sensor": {
+      "bark_server": {"default": "mdi:server-network-off", "state": {"on": "mdi:server-network"}}
+    },
     "button": {"test": {"default": "mdi:send-check"}},
     "sensor": {"letzte_nachricht": {"default": "mdi:message-text-clock"}},
     "switch": {

@@ -9,6 +9,7 @@ from datetime import datetime, time, timedelta
 import hashlib
 import logging
 import re
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -21,9 +22,10 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
@@ -38,6 +40,7 @@ from .const import (
     ART_BARK,
     CONF_ANWESENHEIT,
     CONF_ART,
+    CONF_AUSLOESER,
     CONF_BARK_KEY,
     CONF_BARK_URL,
     CONF_DIENST,
@@ -76,6 +79,7 @@ from .const import (
     RUHE_LEISE,
     RUHE_SAMMELN,
     RUHE_VERWERFEN,
+    SIGNAL_GEAENDERT,
     SPERRE_INHALT,
     STANDARD_MELDUNG,
     STANDARD_OPTIONEN,
@@ -83,6 +87,7 @@ from .const import (
     TIME_SENSITIVE,
     USER_VORSATZ,
 )
+from .ausloeser import Ausloeser, quelle as regel_quelle, werte as regel_werte
 from .icons import ICON_URL
 from .quellen import ALLGEMEIN, Quelle, Quellen, schluessel
 from .warten import (
@@ -102,6 +107,7 @@ VERSUCHE = 3
 PAUSE = 2
 ZEITLIMIT = 10
 TAKT = timedelta(seconds=30)
+BARK_TAKT = timedelta(minutes=5)
 APP_LINK = "homeassistant://navigate"
 KEINE_SEITE = ("/api/", "/local/", "/hacsfiles/")
 PLATZHALTER = re.compile(r"\{(\w+)\}")
@@ -151,6 +157,14 @@ class Zentrale:
         self.entry = entry
         self.quellen = Quellen(hass)
         self.warteliste = Warteliste()
+        self.ausloeser = Ausloeser(hass, self._async_regel)
+        self.bark: dict[str, Any] = {
+            "erreichbar": None,
+            "seit": None,
+            "geprueft": None,
+            "antwortzeit": None,
+            "fehler": None,
+        }
         self.verlauf: list[dict[str, Any]] = []
         self._gesperrt: dict[str, datetime] = {}
         self._store = verlauf_store(hass, entry.entry_id)
@@ -186,11 +200,18 @@ class Zentrale:
         @callback
         def wichtig(daten: Any) -> bool:
             entity_id = daten["entity_id"]
-            return entity_id.startswith("person.") or self.warteliste.beobachtet(
-                entity_id
+            return (
+                entity_id.startswith("person.")
+                or self.warteliste.beobachtet(entity_id)
+                or self.ausloeser.beobachtet(entity_id)
             )
 
+        self.ausloeser.setze(self.option(CONF_AUSLOESER))
+        self.entry.async_create_background_task(
+            self.hass, self.async_pruefe_bark(), "nachrichtenzentrale bark"
+        )
         return [
+            self.ausloeser.stoppe,
             *self.quellen.async_start(),
             async_track_time_interval(self.hass, self._async_takt, TAKT),
             self.hass.bus.async_listen(
@@ -236,9 +257,68 @@ class Zentrale:
 
     @callback
     def melden(self) -> None:
-        """Alle Entitäten aktualisieren."""
+        """Alle Entitäten und die Dashboard-Karte aktualisieren."""
         for listener in list(self._listener):
             listener()
+        async_dispatcher_send(self.hass, SIGNAL_GEAENDERT)
+
+    # ---- Bark-Status ------------------------------------------------------
+
+    async def async_pruefe_bark(self) -> None:
+        """Nachsehen, ob der Bark-Server antwortet."""
+        if not (basis := self.entry.data.get(CONF_BARK_URL)):
+            return
+        beginn = monotonic()
+        try:
+            async with async_get_clientsession(self.hass).get(
+                f"{basis}/ping", timeout=ClientTimeout(total=ZEITLIMIT)
+            ) as antwort:
+                await antwort.read()
+                status = antwort.status
+        except TimeoutError:
+            self._bark_status("Antwortet nicht")
+        except Exception as err:  # Die Prüfung darf nie etwas anderes stören.
+            self._bark_status(f"Nicht erreichbar ({type(err).__name__})")
+        else:
+            self.bark["antwortzeit"] = round((monotonic() - beginn) * 1000)
+            self._bark_status(None if status < 400 else f"HTTP {status}")
+
+    @callback
+    def _bark_status(self, fehler: str | None) -> None:
+        jetzt = dt_util.now().isoformat(timespec="seconds")
+        if self.bark["erreichbar"] is not (fehler is None):
+            self.bark["seit"] = jetzt
+        if fehler:
+            self.bark["antwortzeit"] = None
+        self.bark |= {
+            "erreichbar": fehler is None,
+            "geprueft": jetzt,
+            "fehler": fehler,
+        }
+        self.melden()
+
+    # ---- Eigene Regeln ----------------------------------------------------
+
+    @callback
+    def alle_quellen(self) -> list[Quelle]:
+        """Automationen, Skripte und eigene Regeln."""
+        eigene = [
+            regel_quelle(k, r) for k, r in self.option(CONF_AUSLOESER).items()
+        ]
+        return self.quellen.alle() + sorted(eigene, key=lambda q: q.name.casefold())
+
+    async def _async_regel(
+        self, regel_id: str, state: State, vorher: str | None
+    ) -> None:
+        """Eine eigene Regel hat ausgelöst."""
+        if (regel := self.option(CONF_AUSLOESER).get(regel_id)) is None:
+            return
+        await self._async_still(
+            self.async_senden(
+                quelle=regel_quelle(regel_id, regel),
+                werte=regel_werte(self.hass, state, vorher),
+            )
+        )
 
     # ---- Einstellungen pro Nachricht -------------------------------------
 
@@ -622,6 +702,10 @@ class Zentrale:
                 async with session.post(
                     f"{basis}/push", json=daten, timeout=ClientTimeout(total=ZEITLIMIT)
                 ) as antwort:
+                    # Auch eine Ablehnung zeigt, dass der Server läuft.
+                    self._bark_status(
+                        f"HTTP {antwort.status}" if antwort.status >= 500 else None
+                    )
                     if antwort.status < 400:
                         return
                     grund = f"Bark-Server antwortet mit HTTP {antwort.status}"
@@ -629,10 +713,12 @@ class Zentrale:
                     if antwort.status < 500 and antwort.status != 429:
                         break
             except TimeoutError:
+                self._bark_status("Antwortet nicht")
                 # Kann schon angekommen sein, daher nicht doppelt senden.
                 raise VersandFehler("Bark-Server antwortet nicht") from None
             except ClientError as err:
                 grund = f"Bark-Server nicht erreichbar ({type(err).__name__})"
+                self._bark_status(f"Nicht erreichbar ({type(err).__name__})")
         raise VersandFehler(grund)
 
     def _link(self, url: str, im_browser: bool) -> str:
@@ -699,8 +785,9 @@ class Zentrale:
         return bool(entity_id) and erledigt(regeln, self.hass.states.get(entity_id))
 
     async def _async_zustand(self, event: Event) -> None:
-        """Jemand kommt heim oder etwas ist erledigt."""
+        """Jemand kommt heim, etwas ist erledigt oder eine Regel trifft zu."""
         entity_id = event.data["entity_id"]
+        self.ausloeser.geaendert(entity_id, event.data["new_state"])
         for eintrag in list(self.warteliste.erinnerungen):
             if eintrag["regeln"][CONF_ERLEDIGT_ENTITY] == entity_id and erledigt(
                 eintrag["regeln"], event.data["new_state"]
@@ -712,6 +799,14 @@ class Zentrale:
 
     async def _async_takt(self, jetzt: datetime | None = None) -> None:
         """Regelmäßig nachsehen, was fällig ist. Übersteht so auch Neustarts."""
+        geprueft = self.bark["geprueft"]
+        if (
+            geprueft
+            and dt_util.now() - datetime.fromisoformat(geprueft) >= BARK_TAKT
+        ):
+            self.entry.async_create_background_task(
+                self.hass, self.async_pruefe_bark(), "nachrichtenzentrale bark"
+            )
         if self.warteliste.verfallen():
             self._geaendert()
         await self._async_heimgekommen()

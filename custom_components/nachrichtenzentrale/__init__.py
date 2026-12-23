@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -15,6 +17,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import slugify
 
 from .const import (
@@ -32,12 +35,14 @@ from .const import (
     ATTR_WERTE,
     ATTR_WICHTIGKEIT,
     CONF_ANWESENHEIT,
+    CONF_AUSLOESER,
     CONF_ERSATZ,
     CONF_KUERZEL,
     CONF_MELDUNGEN,
     CONF_NUR_ZUHAUSE,
     CONF_PERSON,
     CONF_RUHE_AKTIV,
+    CONF_SCHNELL,
     CONF_STANDARD_EMPFAENGER,
     CONF_USER,
     CONF_WICHTIGKEIT,
@@ -89,7 +94,14 @@ VERLAUF_SCHEMA = vol.Schema(
 )
 
 
-OHNE_NEULADEN = (CONF_RUHE_AKTIV, CONF_MELDUNGEN, CONF_STANDARD_EMPFAENGER)
+OHNE_NEULADEN = (
+    CONF_RUHE_AKTIV,
+    CONF_MELDUNGEN,
+    CONF_STANDARD_EMPFAENGER,
+    CONF_AUSLOESER,
+    CONF_SCHNELL,
+)
+KARTE_URL = f"/{DOMAIN}/karte.js"
 
 
 def _zentrale(hass: HomeAssistant) -> Zentrale:
@@ -98,6 +110,19 @@ def _zentrale(hass: HomeAssistant) -> Zentrale:
     raise ServiceValidationError(
         translation_domain=DOMAIN, translation_key="nicht_eingerichtet"
     )
+
+
+async def _karte_anmelden(hass: HomeAssistant) -> None:
+    """Dashboard-Karte ausliefern und in der Oberfläche laden."""
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(KARTE_URL, str(Path(__file__).parent / "www/karte.js"), True)]
+    )
+    if "frontend" in hass.config.components:
+        from homeassistant.components.frontend import add_extra_js_url  # noqa: PLC0415
+
+        # Die Version in der Adresse umgeht alte Stände im Zwischenspeicher.
+        version = (await async_get_integration(hass, DOMAIN)).version
+        add_extra_js_url(hass, f"{KARTE_URL}?v={version}")
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -148,6 +173,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     hass.http.register_view(IconView())
     async_registrieren(hass)
+    await _karte_anmelden(hass)
     return True
 
 
@@ -249,9 +275,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool:
         if _aufbau(entry) != aufbau:
             hass.config_entries.async_schedule_reload(entry.entry_id)
         else:
+            zentrale.ausloeser.setze(zentrale.option(CONF_AUSLOESER))
             zentrale.melden()
 
     entry.async_on_unload(entry.add_update_listener(geaendert))
+    zentrale.melden()
     return True
 
 

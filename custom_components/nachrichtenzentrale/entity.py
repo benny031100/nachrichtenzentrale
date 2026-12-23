@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .const import ART_BARK, CONF_ART, CONF_KUERZEL, DOMAIN
+from .const import ART_BARK, CONF_ART, CONF_BARK_URL, CONF_KUERZEL, DOMAIN
 from .zentrale import Zentrale
 
 
@@ -25,6 +25,11 @@ def erwartete_ids(zentrale: Zentrale) -> set[str]:
     return {
         id_zentrale(zentrale, "ruhezeit"),
         id_zentrale(zentrale, "letzte_nachricht"),
+        *(
+            [id_zentrale(zentrale, "bark_server")]
+            if zentrale.entry.data.get(CONF_BARK_URL)
+            else []
+        ),
         *(id_test(zentrale, e) for e in zentrale.empfaenger),
     }
 

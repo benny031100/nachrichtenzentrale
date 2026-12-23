@@ -255,6 +255,80 @@ async def test_nur_admins(hass,e,hass_ws_client,hass_read_only_access_token):
     c=await hass_ws_client(hass,hass_read_only_access_token)
     await c.send_json_auto_id({"type":f"{D}/stand"}); assert (await c.receive_json())["error"]["code"]=="unauthorized"
 
+async def regel(ws, fehler=None, daten=None, id=None, **r):
+    return await ws("regel_speichern",fehler,**({"regel":id} if id else {}),ausloeser={"name":"Fenster","entity":"sensor.x","bedingung":"ist","wert":"offen",**r},daten={"empfaenger":["max_iphone"],"nachricht":"{name}: {vorher} -> {zustand}",**(daten or {})})
+async def setze(hass, *werte, entity="sensor.x", **attr):
+    for w in werte: hass.states.async_set(entity,w,{"friendly_name":"X",**attr}); await hass.async_block_till_done()
+
+async def test_regel_grundlagen(hass, e, ws, aioclient_mock):
+    z=e.runtime_data; await setze(hass,"offen"); i=await regel(ws); assert e.runtime_data is z  # kein Neuladen
+    def neu(): return [v["nachricht"] for v in e.runtime_data.verlauf]
+    await setze(hass,"offen"); assert not neu()  # galt schon beim Anlegen
+    await setze(hass,"zu","Offen"); assert neu()==["X: zu -> Offen"]
+    v=e.runtime_data.verlauf[0]; assert (v["schluessel"],v["name"],v["titel"],v["empfaenger"])==(f"regel:{i}/","Fenster","Fenster",["Max iPhone"])
+    await setze(hass,"Offen",andere=1); await setze(hass,"unavailable","Offen"); assert len(neu())==1  # Attribut und kurzer Ausfall
+    await setze(hass,"zu","unavailable","offen"); assert len(neu())==2  # echter Wechsel über einen Ausfall hinweg
+    await setze(hass,"zu","unknown"); assert await hass.config_entries.async_reload(e.entry_id); await hass.async_block_till_done()
+    await setze(hass,"offen"); assert len(neu())==2  # nach Neustart ohne bekannten Vorzustand still
+    await setze(hass,"zu","offen"); assert len(neu())==3
+    m=[m for m in (await ws("stand"))["meldungen"] if m["art"]=="regel"][0]; assert m["regel"]["entity"]=="sensor.x" and m["regel"]["entity_name"]=="X" and m["gefunden"] and m["aufrufe"][0]["werte"]==["name","zustand","vorher","uhrzeit"]
+    await regel(ws,id=i,aktiv=False); await setze(hass,"zu","offen"); assert len(neu())==3
+    await regel(ws,id=i,name="Neu"); await setze(hass,"zu","offen"); assert e.runtime_data.verlauf[0]["name"]=="Neu"
+    await ws("regel_loeschen",regel=i); await setze(hass,"zu","offen"); assert len(neu())==4 and not e.runtime_data.meldungen
+    await ws("regel_loeschen","unbekannt",regel=i); await regel(ws,"unbekannt",id="weg")
+
+async def test_regel_bedingungen(hass, e, ws):
+    def n(): return len(e.runtime_data.verlauf)
+    await setze(hass,"20.0",unit_of_measurement="°C"); a=await regel(ws,bedingung="ueber",wert="21,5")
+    await setze(hass,"21.5",unit_of_measurement="°C"); assert n()==0
+    await setze(hass,"22.1","23","20","fehler","25",unit_of_measurement="°C"); assert n()==1 and e.runtime_data.verlauf[0]["nachricht"]=="X: 21,5 °C -> 22,1 °C"
+    await ws("regel_loeschen",regel=a); await setze(hass,"5"); a=await regel(ws,bedingung="unter",wert="3"); await setze(hass,"2","1"); assert n()==2
+    await ws("regel_loeschen",regel=a); await setze(hass,"end"); a=await regel(ws,bedingung="nicht",wert="end"); await setze(hass,"run","spin","end","run"); assert n()==4
+    await ws("regel_loeschen",regel=a); a=await regel(ws,bedingung="aendert",wert=""); await setze(hass,"a","b","unavailable","b"); assert n()==6
+    await regel(ws,"wert_keine_zahl",bedingung="ueber",wert="viel"); await regel(ws,"wert_leer",wert=" "); await regel(ws,"entity_fehlt",entity=""); await regel(ws,"name_leer",name=" "); await regel(ws,"invalid_format",bedingung="x")
+
+async def test_regel_dauer_und_einstellungen(hass, e, ws, freezer, aioclient_mock):
+    def n(): return len(e.runtime_data.verlauf)
+    await setze(hass,"zu"); i=await regel(ws,dauer=10); await setze(hass,"offen"); await warte(hass,freezer,minutes=9); assert n()==0
+    await setze(hass,"zu","offen"); await warte(hass,freezer,minutes=9); assert n()==0  # Zeit beginnt neu
+    await warte(hass,freezer,minutes=2); assert n()==1
+    await setze(hass,"zu","offen"); await regel(ws,id=i,dauer=0,daten={"sperre":60}); await warte(hass,freezer,minutes=11); assert n()==1
+    await setze(hass,"zu","offen","zu","offen"); assert [v["grund"] for v in e.runtime_data.verlauf[:2]]==["doppelt",None]  # normale Einstellungen gelten
+    aioclient_mock.clear_requests(); aioclient_mock.post(B+"/push",status=400); await regel(ws,id=i); await setze(hass,"zu","offen"); assert e.runtime_data.verlauf[0]["status"]=="fehler"
+    r=await ws("meldung_testen",entity="sensor.x",daten={"empfaenger":["max_ipad"],"nachricht":"{name} {zustand}"}); assert r["nachricht"]=="X offen"
+
+async def test_bark_status(hass, e, ws, aioclient_mock, freezer):
+    b=(await ws("stand"))["bark"]; assert b["erreichbar"] and b["antwortzeit"] is not None and b["fehler"] is None
+    s=[x.entity_id for x in hass.states.async_all("binary_sensor")][0]; assert hass.states.get(s).state=="on"
+    aioclient_mock.clear_requests(); aioclient_mock.get(B+"/ping",exc=TimeoutError)
+    await warte(hass,freezer,minutes=2); assert hass.states.get(s).state=="on"
+    await warte(hass,freezer,minutes=4); assert hass.states.get(s).state=="off" and hass.states.get(s).attributes["fehler"]=="Antwortet nicht"
+    seit=(await ws("bark_pruefen"))["seit"]; freezer.tick(timedelta(minutes=1)); assert (await ws("bark_pruefen"))["seit"]==seit
+    aioclient_mock.clear_requests(); aioclient_mock.post(B+"/push",json={"code":200}); await send(hass,nachricht="x"); assert hass.states.get(s).state=="on"  # Versand zählt auch
+    aioclient_mock.get(B+"/ping",status=502); assert (await ws("bark_pruefen"))["fehler"]=="HTTP 502"
+    await ws("server",bark_url=""); assert not hass.states.async_all("binary_sensor") and (await ws("karte"))["bark"] is None
+
+async def test_schnell_und_karte(hass, e, ws, hass_ws_client, hass_read_only_access_token, hass_client_no_auth):
+    d={"name":" Essen ","empfaenger":["max_iphone"],"nachricht":"Essen ist fertig"}
+    i=await ws("schnell_speichern",daten=d); await ws("schnell_speichern","text_leer",daten={**d,"nachricht":" "}); await ws("schnell_speichern","invalid_format",daten={**d,"name":" "})
+    c=await hass_ws_client(hass,hass_read_only_access_token)  # die Karte funktioniert für alle
+    async def rufe(typ,**k):
+        await c.send_json_auto_id({"type":f"{D}/{typ}",**k})
+        while (r:=await c.receive_json())["type"]!="result": pass
+        return r
+    assert (await rufe("abo"))["success"]; k=(await rufe("karte",anzahl=1))["result"]; assert k["schnell"]==[{"id":i,"name":"Essen","icon":""}] and k["bark"]["erreichbar"] and "KEY1" not in str(k) and "optionen" not in k
+    r=await rufe("schnell_senden",schnell=i); assert r["result"]["empfaenger"]==["Max iPhone"]
+    assert len((await rufe("karte",anzahl=1))["result"]["verlauf"])==1 and (await rufe("schnell_senden",schnell="x"))["error"]["code"]=="unbekannt"
+    for typ,k in (("stand",{}),("verwerfen",{"eintrag":"x"}),("schnell_loeschen",{"schnell":i}),("regel_loeschen",{"regel":"x"})): assert (await rufe(typ,**k))["error"]["code"]=="unauthorized"
+    await hass.async_block_till_done(); await ws("schnell_loeschen",schnell=i); assert (await c.receive_json())["type"]=="event"; assert not (await rufe("karte"))["result"]["schnell"]
+    r=await (await hass_client_no_auth()).get(f"/{D}/karte.js"); assert r.status==200 and "customElements.define" in await r.text()
+
+async def test_sicherung_mit_regeln(hass, e, ws):
+    i=await regel(ws); await ws("schnell_speichern",daten={"name":"S","empfaenger":["max_iphone"],"titel":"T"}); d=await ws("sichern")
+    await ws("regel_loeschen",regel=i); await ws("einspielen",daten=d); s=await ws("stand"); assert i in s["regeln"] and len(s["schnell"])==1 and [m for m in s["meldungen"] if m["schluessel"]==f"regel:{i}/"][0]["einstellungen"]["empfaenger"]==["max_iphone"]
+    await setze(hass,"zu","offen"); assert e.runtime_data.verlauf[0]["name"]=="Fenster"
+    alt={k:v for k,v in d.items() if k not in ("ausloeser","schnell")}; await ws("einspielen",daten=alt); assert i in (await ws("stand"))["regeln"]  # Sicherung aus Version 2
+
 async def test_umstellung_von_version_2(hass,aioclient_mock,entity_registry):
     aioclient_mock.post(B+"/push",json={"code":200})
     entity_registry.async_get_or_create("person","person","1",suggested_object_id="max",original_name="Max")
