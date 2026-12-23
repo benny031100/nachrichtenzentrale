@@ -1,4 +1,4 @@
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const REITER = {
   nachrichten: "Nachrichten",
   schreiben: "Schreiben",
@@ -183,7 +183,8 @@ function zeige() {
 }
 
 const iconUrl = (datei) => `${stand.icon_url}/${datei}`;
-const iconName = (datei) => datei.replace(/-[0-9a-f]{16}\.\w+$/, "").replace(/\.\w+$/, "").replaceAll("_", " ");
+const iconName = (datei) => datei.replace(/-[0-9a-f]{16}\.\w+$/, "").replace(/\.\w+$/, "").replaceAll("_", " ")
+  .replace(/^./, (z) => z.toLocaleUpperCase("de"));
 const bild = (datei, ersatz) => datei
   ? el("img", { className: "bild", src: iconUrl(datei), alt: "" })
   : el("span", { className: "bild", "aria-hidden": "true" }, ersatz.trim().charAt(0).toUpperCase());
@@ -570,20 +571,71 @@ function ergebnisText(r) {
   return fehler ? `Teilweise gesendet. ${fehler}` : `Gesendet an ${r.empfaenger.join(", ")}.`;
 }
 
+/** Dropdown mit Vorschau. Ein normales Auswahlfeld kann keine Bilder zeigen. */
 function iconFeld(start, gewaehlt) {
   let icon = start;
-  const liste = el("div", { className: "icons" });
-  const waehle = (datei) => { icon = datei; zeichne(); gewaehlt(datei); };
-  function zeichne() {
-    liste.replaceChildren(
-      el("button", { type: "button", "aria-pressed": String(!icon), onclick: () => waehle("") }, "Keins"),
-      ...stand.icons.map((datei) => el("button", {
-        type: "button", title: iconName(datei), "aria-label": iconName(datei),
-        "aria-pressed": String(icon === datei), onclick: () => waehle(datei),
-      }, el("img", { src: iconUrl(datei), alt: "", loading: "lazy" }))));
-  }
-  zeichne();
-  return el("div", { className: "feld" }, liste, hochladen(waehle));
+  const name = (datei) => datei ? iconName(datei) : "Kein Icon";
+  const inhalt = (datei) => [
+    datei ? el("img", { src: iconUrl(datei), alt: "" }) : el("span", { className: "leer", "aria-hidden": "true" }),
+    el("span", { className: "iconname" }, name(datei)),
+  ];
+  const liste = el("div", { className: "iconliste", role: "listbox", "aria-label": "Icon", popover: "auto" });
+  const knopf = el("button", { type: "button", className: "iconknopf", "aria-haspopup": "listbox", "aria-expanded": "false", popoverTargetElement: liste });
+  const waehle = (datei) => {
+    icon = datei;
+    knopf.replaceChildren(...inhalt(icon));
+    knopf.setAttribute("aria-label", `Icon: ${name(icon)}`);
+    gewaehlt(datei);
+  };
+  // Unter dem Knopf öffnen, bei wenig Platz darüber. Wandert beim Scrollen mit.
+  const platziere = (ev) => {
+    if (ev?.target === liste) return;
+    const r = knopf.getBoundingClientRect();
+    const unten = innerHeight - r.bottom - 12;
+    const oben = r.top - 12;
+    const nachUnten = unten >= 260 || unten >= oben;
+    Object.assign(liste.style, {
+      left: `${r.left}px`, width: `${r.width}px`, maxHeight: `${Math.min(360, nachUnten ? unten : oben)}px`,
+      top: nachUnten ? `${r.bottom + 4}px` : "auto", bottom: nachUnten ? "auto" : `${innerHeight - r.top + 4}px`,
+    });
+  };
+  const markiere = (option) => {
+    option.focus({ preventScroll: true });
+    liste.scrollTop = option.offsetTop - (liste.clientHeight - option.offsetHeight) / 2;
+  };
+
+  liste.addEventListener("beforetoggle", (ev) => {
+    if (ev.newState !== "open") return;
+    liste.replaceChildren(...["", ...stand.icons].map((datei) => el("button", {
+      type: "button", role: "option", tabIndex: -1, "aria-selected": String(icon === datei),
+      onclick: () => { waehle(datei); liste.hidePopover(); knopf.focus(); },
+    }, ...inhalt(datei))));
+    platziere();
+  });
+  liste.addEventListener("toggle", (ev) => {
+    const offen = ev.newState === "open";
+    knopf.setAttribute("aria-expanded", String(offen));
+    for (const art of ["scroll", "resize"]) {
+      if (offen) addEventListener(art, platziere, true);
+      else removeEventListener(art, platziere, true);
+    }
+    if (offen) markiere(liste.querySelector("[aria-selected=true]") ?? liste.firstChild);
+  });
+  liste.addEventListener("keydown", (ev) => {
+    const alle = [...liste.children];
+    const i = alle.indexOf(document.activeElement);
+    const ziel = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: alle.length - 1 }[ev.key];
+    if (ev.key === "Tab") liste.hidePopover();
+    if (ziel === undefined) return;
+    ev.preventDefault();
+    markiere(alle[Math.max(0, Math.min(alle.length - 1, ziel))]);
+  });
+  knopf.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown") { ev.preventDefault(); liste.showPopover(); }
+  });
+  knopf.replaceChildren(...inhalt(icon));
+  knopf.setAttribute("aria-label", `Icon: ${name(icon)}`);
+  return el("div", { className: "iconfeld" }, knopf, liste, hochladen(waehle));
 }
 
 function linkFeld(url, ausAutomation) {

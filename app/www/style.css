@@ -81,10 +81,6 @@ textarea { min-height: 84px; resize: vertical; }
 .wahl label:has(:focus-visible) { outline: 3px solid var(--akzent); outline-offset: 2px; }
 .haken { display: flex; gap: 10px; align-items: center; min-height: 44px; margin-bottom: 8px; cursor: pointer; }
 .haken input { width: 20px; height: 20px; accent-color: var(--akzent); flex: none; }
-.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
-.icons button { padding: 6px; aspect-ratio: 1; min-height: 0; display: grid; place-items: center; font-size: .8125rem; }
-.icons button[aria-pressed=true] { border: 2px solid var(--akzent); background: var(--akzent-zart); }
-.icons img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .sammlung { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
 .sammlung figure { margin: 0; display: grid; gap: 8px; justify-items: center; padding: 12px; border: 1px solid var(--rand); border-radius: 9px; }
 .sammlung img { width: 64px; height: 64px; object-fit: contain; }
@@ -131,6 +127,24 @@ pre { overflow-x: auto; padding: 12px; border-radius: 9px; background: var(--fel
 details { border-top: 1px solid var(--rand); }
 details[open] { padding-bottom: 4px; }
 summary { padding: 14px 0; }
+.iconfeld { display: flex; flex-wrap: wrap; gap: 8px; }
+.iconknopf { flex: 1 1 220px; min-width: 0; padding: 6px 40px 6px 8px; background: var(--feld); position: relative; }
+.iconknopf::after {
+  content: ""; position: absolute; right: 16px; top: 50%; width: 8px; height: 8px; translate: 0 -70%; rotate: 45deg;
+  border: solid var(--leise); border-width: 0 2px 2px 0;
+}
+.iconknopf, .iconliste button { display: flex; align-items: center; gap: 12px; text-align: left; font-weight: 400; }
+.iconfeld img, .iconfeld .leer { width: 36px; height: 36px; flex: none; border-radius: 8px; object-fit: contain; }
+.iconfeld .leer { border: 1px dashed var(--leise); }
+.iconname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iconliste {
+  position: fixed; inset: auto; margin: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--rand); border-radius: 9px; background: var(--flaeche); color: var(--text); box-shadow: 0 8px 24px rgb(0 0 0 / .25);
+}
+.iconliste button { width: 100%; padding: 6px 8px; border-color: transparent; }
+.iconliste button:hover { background: var(--feld); }
+.iconliste button[aria-selected=true] { background: var(--akzent-zart); color: var(--akzent); font-weight: 600; }
+.iconliste button:focus-visible { outline-offset: -2px; }
 @media (max-width: 600px) {
   .zeile:has(> .reihe) { flex-wrap: wrap; }
 }
