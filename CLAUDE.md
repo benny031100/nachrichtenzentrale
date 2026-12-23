@@ -1,22 +1,33 @@
 # Nachrichtenzentrale
 
-Eigene Home-Assistant-Integration (Domain `nachrichtenzentrale`), die alle Benachrichtigungen
-an einer Stelle verwaltet. Sprache in Code, Oberfläche, Commits und Antworten: Deutsch.
+Eigene Home-Assistant-Integration (Domain `nachrichtenzentrale`) mit zugehöriger App, die alle
+Benachrichtigungen an einer Stelle verwaltet. Die Integration speichert und verschickt, die App ist
+nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuft. Sprache in Code, Oberfläche, Commits und Antworten: Deutsch.
 
 ## Aufbau
 
 - `custom_components/nachrichtenzentrale/zentrale.py`: Regeln, Versand (Bark, Home-Assistant-App), Verlauf
-- `config_flow.py`: Einrichtung; Empfänger und Kategorien sind Config-Subentries
-- `__init__.py`: Aktionen `senden` und `verlauf`, Neuladen
-- `entity.py`: Basis und eindeutige IDs; `switch.py`, `sensor.py`, `notify.py`, `button.py`: Entitäten
+- `quellen.py`: findet Automationen und Skripte mit der Aktion `senden` und ordnet Aufrufe ihnen zu
+- `icons.py`: Icon-Ordner und Auslieferung ohne Anmeldung (die Bark-App lädt Icons selbst)
+- `websocket_api.py`: Befehle für die App, nur für Administratoren
+- `config_flow.py`: Einrichtung; Empfänger sind Config-Subentries
+- `__init__.py`: Aktionen `senden` und `verlauf`, Neuladen, Umstellung alter Daten
+- `entity.py`: Basis und eindeutige IDs; `switch.py`, `sensor.py`, `button.py`: Entitäten
 - `translations/de.json` und `en.json`: immer beide pflegen
+- `app/`: Home-Assistant-App; `server.py` reicht Befehle weiter, `www/` ist die Oberfläche ohne Build-Schritt
+- `repository.yaml`: macht das Repo zum App-Repository. Keine weitere Datei `config.yaml` anlegen,
+  Home Assistant hält sie sonst für eine App.
 - `tests/`: Tests gegen eine Test-Instanz von Home Assistant
 
 ## Regeln, die nicht kaputtgehen dürfen
 
-- `kuerzel` einer Kategorie oder eines Empfängers bleibt nach dem Anlegen gleich. Automationen,
-  Schalter und eindeutige IDs hängen daran. Umbenennen ändert nur den Titel.
-- Schalterstellungen stehen in den Daten der Kategorie (`empfaenger`) und lösen kein Neuladen aus.
+- `kuerzel` eines Empfängers bleibt nach dem Anlegen gleich. Einstellungen und eindeutige IDs
+  hängen daran. Umbenennen ändert nur den Titel.
+- Einstellungen pro Nachricht stehen in den Optionen (`meldungen`) unter `automation:<id>/<meldung>`
+  und lösen kein Neuladen aus. Dieser Schlüssel darf sich nicht ändern.
+- Einstellungen der App gehen vor, leere Felder übernehmen den Wert der Automation.
+- Aufrufe mit dem alten Feld `kategorie` müssen weiter funktionieren.
+- Bark-Keys verlassen Home Assistant nicht, die App bekommt nur die letzten vier Zeichen.
 - Ein fehlerhafter Empfänger darf die Zustellung an die anderen nicht verhindern.
 - Ändert sich das Format gespeicherter Daten, `VERSION` im Config-Flow erhöhen und
   `async_migrate_entry` ergänzen. Bestehende Einrichtungen müssen weiterlaufen.
@@ -27,8 +38,8 @@ an einer Stelle verwaltet. Sprache in Code, Oberfläche, Commits und Antworten: 
 2. Tests starten (Python 3.14):
    `python -m venv .venv && . .venv/bin/activate && pip install -r requirements_test.txt`
    danach `python scripts/test.py`
-3. Bei Änderungen in `custom_components/` die `version` in `manifest.json` erhöhen
-   (Fehlerbehebung 1.0.x, neue Funktion 1.x.0).
+3. Bei Änderungen in `custom_components/` oder `app/` die `version` in `manifest.json` und in
+   `app/config.yaml` auf denselben Wert erhöhen (Fehlerbehebung 1.0.x, neue Funktion 1.x.0).
 4. Sind die Tests grün: committen und ohne Rückfrage direkt auf `main` pushen.
    Bei roten Tests nicht pushen.
 5. Mit `gh run watch --exit-status` prüfen, ob alles durchläuft, und das Ergebnis nennen.

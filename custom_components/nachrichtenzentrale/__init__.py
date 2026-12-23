@@ -6,48 +6,64 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.const import CONF_URL
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
     SupportsResponse,
-    callback,
 )
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
-from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import slugify
 
 from .const import (
+    ACTIVE,
     ATTR_ANRUF,
     ATTR_ANZAHL,
     ATTR_KATEGORIE,
+    ATTR_MELDUNG,
     ATTR_NACHRICHT,
     ATTR_TAG,
     ATTR_TITEL,
     ATTR_TON,
     ATTR_URL,
+    ATTR_WERTE,
     ATTR_WICHTIGKEIT,
-    CONF_EMPFAENGER,
+    CONF_KUERZEL,
+    CONF_MELDUNGEN,
     CONF_RUHE_AKTIV,
+    CONF_STANDARD_EMPFAENGER,
+    CONF_WICHTIGKEIT,
     DOMAIN,
     PLATFORMS,
     SERVICE_SENDEN,
     SERVICE_VERLAUF,
+    STANDARD_MELDUNG,
+    SUB_KATEGORIE,
     WICHTIGKEITEN,
 )
 from .entity import erwartete_ids
-from .zentrale import Zentrale, ZentraleEntry, verlauf_store
+from .icons import IconView
+from .quellen import ALLGEMEIN, schluessel
+from .websocket_api import async_registrieren
+from .zentrale import (
+    Zentrale,
+    ZentraleEntry,
+    geladene_zentrale,
+    subentries,
+    verlauf_store,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SENDEN_SCHEMA = vol.Schema(
     {
-        vol.Required(ATTR_KATEGORIE): cv.string,
-        vol.Required(ATTR_NACHRICHT): cv.string,
+        vol.Optional(ATTR_MELDUNG): cv.string,
+        vol.Optional(ATTR_KATEGORIE): cv.string,
+        vol.Optional(ATTR_NACHRICHT, default=""): cv.string,
         vol.Optional(ATTR_TITEL): cv.string,
+        vol.Optional(ATTR_WERTE): dict,
         vol.Optional(ATTR_URL): cv.string,
         vol.Optional(ATTR_WICHTIGKEIT): vol.In(WICHTIGKEITEN),
         vol.Optional(ATTR_TON): cv.string,
@@ -60,15 +76,18 @@ VERLAUF_SCHEMA = vol.Schema(
         vol.Optional(ATTR_ANZAHL, default=20): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=500)
         ),
+        vol.Optional(ATTR_MELDUNG): cv.string,
         vol.Optional(ATTR_KATEGORIE): cv.string,
     }
 )
 
 
+OHNE_NEULADEN = (CONF_RUHE_AKTIV, CONF_MELDUNGEN, CONF_STANDARD_EMPFAENGER)
+
+
 def _zentrale(hass: HomeAssistant) -> Zentrale:
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.state is ConfigEntryState.LOADED:
-            return entry.runtime_data
+    if zentrale := geladene_zentrale(hass):
+        return zentrale
     raise ServiceValidationError(
         translation_domain=DOMAIN, translation_key="nicht_eingerichtet"
     )
@@ -79,10 +98,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def senden(call: ServiceCall) -> ServiceResponse:
         daten = call.data
-        ergebnis = await _zentrale(hass).async_senden(
-            daten[ATTR_KATEGORIE],
+        zentrale = _zentrale(hass)
+        meldung = daten.get(ATTR_MELDUNG) or daten.get(ATTR_KATEGORIE)
+        ergebnis = await zentrale.async_senden(
             daten[ATTR_NACHRICHT],
+            meldung=meldung,
+            quelle=zentrale.quellen.zu_kontext(call.context, meldung),
             titel=daten.get(ATTR_TITEL),
+            werte=daten.get(ATTR_WERTE),
             url=daten.get(ATTR_URL),
             wichtigkeit=daten.get(ATTR_WICHTIGKEIT),
             ton=daten.get(ATTR_TON),
@@ -92,11 +115,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return ergebnis if call.return_response else None
 
     async def verlauf(call: ServiceCall) -> ServiceResponse:
-        zentrale = _zentrale(hass)
-        eintraege: list[Any] = zentrale.verlauf
-        if name := call.data.get(ATTR_KATEGORIE):
-            titel = zentrale.finde_kategorie(name).title
-            eintraege = [e for e in eintraege if e["kategorie"] == titel]
+        eintraege: list[Any] = _zentrale(hass).verlauf
+        if name := call.data.get(ATTR_MELDUNG) or call.data.get(ATTR_KATEGORIE):
+            gesucht = slugify(name)
+            eintraege = [
+                e
+                for e in eintraege
+                if gesucht in (slugify(e.get("meldung") or ""), slugify(e["name"]))
+            ]
         return {"verlauf": eintraege[: call.data[ATTR_ANZAHL]]}
 
     hass.services.async_register(
@@ -113,62 +139,47 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=VERLAUF_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
+    hass.http.register_view(IconView())
+    async_registrieren(hass)
     return True
 
 
-@callback
-def _aktion_beschreiben(hass: HomeAssistant, zentrale: Zentrale) -> None:
-    """Auswahlliste der Kategorien im Automations-Editor aktuell halten."""
-    auswahl = {
-        "select": {
-            "mode": "dropdown",
-            "options": [
-                {"value": kuerzel, "label": kat.title}
-                for kuerzel, kat in sorted(
-                    zentrale.kategorien.items(), key=lambda k: k[1].title.casefold()
-                )
-            ],
-        }
-    }
-    async_set_service_schema(
-        hass,
-        DOMAIN,
-        SERVICE_SENDEN,
-        {
-            "fields": {
-                ATTR_KATEGORIE: {"required": True, "selector": auswahl},
-                ATTR_NACHRICHT: {
-                    "required": True,
-                    "selector": {"text": {"multiline": True}},
-                },
-                ATTR_TITEL: {"selector": {"text": {}}},
-                CONF_URL: {"selector": {"text": {}}},
-                ATTR_WICHTIGKEIT: {
-                    "selector": {
-                        "select": {
-                            "options": WICHTIGKEITEN,
-                            "translation_key": "wichtigkeit",
-                        }
-                    }
-                },
-                ATTR_TON: {"advanced": True, "selector": {"text": {}}},
-                ATTR_ANRUF: {"advanced": True, "selector": {"boolean": {}}},
-                ATTR_TAG: {"advanced": True, "selector": {"text": {}}},
+async def async_migrate_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool:
+    """Alte Einrichtungen umstellen."""
+    if entry.version > 2:
+        return False
+    if entry.version == 1:
+        # Aus Kategorien werden Nachrichten ohne feste Automation. Aufrufe mit
+        # „kategorie“ finden sie weiterhin über ihr Kürzel.
+        kategorien = subentries(entry, SUB_KATEGORIE)
+        meldungen = {}
+        for kuerzel, sub in kategorien.items():
+            daten = {
+                k: v for k, v in {**STANDARD_MELDUNG, **sub.data}.items() if k != CONF_KUERZEL
             }
-        },
-    )
+            if daten[CONF_WICHTIGKEIT] == ACTIVE:
+                daten[CONF_WICHTIGKEIT] = None
+            meldungen[schluessel(ALLGEMEIN, kuerzel)] = {
+                **daten,
+                "name": sub.title,
+                "meldung": kuerzel,
+            }
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_MELDUNGEN: meldungen}
+        )
+        for sub in kategorien.values():
+            hass.config_entries.async_remove_subentry(entry, sub.subentry_id)
+        hass.config_entries.async_update_entry(entry, version=2)
+    return True
 
 
 def _aufbau(entry: ZentraleEntry) -> tuple[Any, ...]:
-    """Alles, was ein Neuladen nötig macht. Schalterstellungen gehören nicht dazu."""
+    """Alles, was ein Neuladen nötig macht. Einstellungen pro Nachricht nicht."""
     return (
         dict(entry.data),
-        {k: v for k, v in entry.options.items() if k != CONF_RUHE_AKTIV},
+        {k: v for k, v in entry.options.items() if k not in OHNE_NEULADEN},
         {
-            sub.subentry_id: (
-                sub.title,
-                {k: v for k, v in sub.data.items() if k != CONF_EMPFAENGER},
-            )
+            sub.subentry_id: (sub.title, dict(sub.data))
             for sub in entry.subentries.values()
         },
     )
@@ -179,8 +190,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool:
     zentrale = Zentrale(hass, entry)
     await zentrale.async_laden()
     entry.runtime_data = zentrale
+    zentrale.raeume_auf()
+    for abmelden in zentrale.quellen.async_start():
+        entry.async_on_unload(abmelden)
 
-    # Schalter von gelöschten Empfängern aufräumen
+    # Entitäten von gelöschten Empfängern aufräumen
     registry = er.async_get(hass)
     erwartet = erwartete_ids(zentrale)
     for eintrag in er.async_entries_for_config_entry(registry, entry.entry_id):
@@ -188,7 +202,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool:
             registry.async_remove(eintrag.entity_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    _aktion_beschreiben(hass, zentrale)
 
     aufbau = _aufbau(entry)
 

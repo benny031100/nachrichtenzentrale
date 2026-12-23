@@ -7,17 +7,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import time
 import logging
+import re
 from typing import Any
 
 from aiohttp import ClientError, ClientTimeout
 
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
-from homeassistant.util import dt as dt_util, slugify
+from homeassistant.util import dt as dt_util
 
 from .const import (
     ACTIVE,
@@ -27,13 +29,19 @@ from .const import (
     CONF_BARK_URL,
     CONF_DIENST,
     CONF_EMPFAENGER,
+    CONF_ICON,
     CONF_KUERZEL,
+    CONF_LINK,
+    CONF_MELDUNGEN,
+    CONF_NACHRICHT,
     CONF_NUR_ZUHAUSE,
     CONF_PERSONEN,
     CONF_RUHE_AKTIV,
     CONF_RUHE_BIS,
     CONF_RUHE_VON,
     CONF_RUHEZEIT,
+    CONF_STANDARD_EMPFAENGER,
+    CONF_TITEL,
     CONF_TON,
     CONF_VERLAUF_MAX,
     CONF_WICHTIGKEIT,
@@ -42,18 +50,20 @@ from .const import (
     PASSIVE,
     RUHE_LEISE,
     RUHE_VERWERFEN,
-    STANDARD_KATEGORIE,
+    STANDARD_MELDUNG,
     STANDARD_OPTIONEN,
     SUB_EMPFAENGER,
-    SUB_KATEGORIE,
     TIME_SENSITIVE,
 )
+from .icons import ICON_URL
+from .quellen import ALLGEMEIN, Quelle, Quellen, schluessel
 
 _LOGGER = logging.getLogger(__name__)
 
 VERSUCHE = 3
 PAUSE = 2
 ZEITLIMIT = 10
+PLATZHALTER = re.compile(r"\{(\w+)\}")
 
 BARK_LEVEL = {TIME_SENSITIVE: "timeSensitive"}
 APP_LEVEL = {TIME_SENSITIVE: "time-sensitive"}
@@ -77,6 +87,7 @@ class Nachricht:
     ton: str | None = None
     anruf: bool = False
     tag: str | None = None
+    icon: str | None = None
 
 
 def verlauf_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -93,6 +104,13 @@ def subentries(entry: ConfigEntry, art: str) -> dict[str, ConfigSubentry]:
     }
 
 
+def fuelle(vorlage: str, werte: dict[str, Any]) -> str:
+    """Platzhalter wie {geraet} ersetzen, unbekannte bleiben sichtbar stehen."""
+    return PLATZHALTER.sub(
+        lambda treffer: str(werte.get(treffer[1], treffer[0])), vorlage
+    )
+
+
 class Zentrale:
     """Entscheidet, welche Nachricht wohin geht, und verschickt sie."""
 
@@ -100,6 +118,7 @@ class Zentrale:
         """Initialisieren."""
         self.hass = hass
         self.entry = entry
+        self.quellen = Quellen(hass)
         self.verlauf: list[dict[str, Any]] = []
         self._store = verlauf_store(hass, entry.entry_id)
         self._listener: set[Callable[[], None]] = set()
@@ -107,7 +126,11 @@ class Zentrale:
     async def async_laden(self) -> None:
         """Verlauf laden."""
         if daten := await self._store.async_load():
-            self.verlauf = daten["verlauf"][: self._verlauf_max]
+            # Einträge aus Version 1 nennen noch die Kategorie.
+            self.verlauf = [
+                {"name": e.get("kategorie", ""), **e}
+                for e in daten["verlauf"][: self._verlauf_max]
+            ]
 
     async def async_speichern(self) -> None:
         """Verlauf sofort sichern."""
@@ -116,11 +139,6 @@ class Zentrale:
     @callback
     def _daten(self) -> dict[str, Any]:
         return {"verlauf": self.verlauf}
-
-    @property
-    def kategorien(self) -> dict[str, ConfigSubentry]:
-        """Alle Kategorien nach Kürzel."""
-        return subentries(self.entry, SUB_KATEGORIE)
 
     @property
     def empfaenger(self) -> dict[str, ConfigSubentry]:
@@ -147,23 +165,52 @@ class Zentrale:
         for listener in list(self._listener):
             listener()
 
-    # ---- Schalter -------------------------------------------------------
+    # ---- Einstellungen pro Nachricht -------------------------------------
 
-    def ist_aktiv(self, kategorie: str, empfaenger: str) -> bool:
-        """Bekommt dieser Empfänger diese Kategorie?"""
-        kat = self.kategorien.get(kategorie)
-        return kat is not None and empfaenger in kat.data[CONF_EMPFAENGER]
+    @property
+    def meldungen(self) -> dict[str, dict[str, Any]]:
+        """Gespeicherte Einstellungen nach Schlüssel."""
+        return self.option(CONF_MELDUNGEN)
 
     @callback
-    def setze(self, kategorie: str, empfaenger: str, an: bool) -> None:
-        """Kategorie für einen Empfänger ein- oder ausschalten."""
-        kat = self.kategorien[kategorie]
-        liste = [e for e in kat.data[CONF_EMPFAENGER] if e != empfaenger]
-        if an:
-            liste.append(empfaenger)
-        self.hass.config_entries.async_update_subentry(
-            self.entry, kat, data={**kat.data, CONF_EMPFAENGER: liste}
+    def setze_optionen(self, **neu: Any) -> None:
+        """Optionen ändern, der Rest bleibt."""
+        self.hass.config_entries.async_update_entry(
+            self.entry, options={**self.entry.options, **neu}
         )
+
+    @callback
+    def setze_meldung(self, key: str, daten: dict[str, Any] | None) -> None:
+        """Einstellungen einer Nachricht speichern oder mit None entfernen."""
+        meldungen = {k: v for k, v in self.meldungen.items() if k != key}
+        if daten is not None:
+            meldungen[key] = daten
+        self.setze_optionen(**{CONF_MELDUNGEN: meldungen})
+
+    def regeln(self, quelle: Quelle | None, meldung: str | None) -> dict[str, Any]:
+        """Was für diese Nachricht gilt."""
+        eigene = self.meldungen.get(schluessel(quelle.id, meldung)) if quelle else None
+        if eigene is None and (meldung or not quelle):
+            eigene = self.meldungen.get(schluessel(ALLGEMEIN, meldung))
+        return {**STANDARD_MELDUNG, **(eigene or {})}
+
+    @callback
+    def raeume_auf(self) -> None:
+        """Gelöschte Empfänger aus allen Einstellungen entfernen."""
+        da = self.empfaenger
+
+        def rest(liste: list[str] | None) -> list[str] | None:
+            return None if liste is None else [e for e in liste if e in da]
+
+        neu = {
+            CONF_STANDARD_EMPFAENGER: rest(self.option(CONF_STANDARD_EMPFAENGER)),
+            CONF_MELDUNGEN: {
+                key: {**m, CONF_EMPFAENGER: rest(m.get(CONF_EMPFAENGER))}
+                for key, m in self.meldungen.items()
+            },
+        }
+        if any(self.option(name) != wert for name, wert in neu.items()):
+            self.setze_optionen(**neu)
 
     # ---- Regeln ---------------------------------------------------------
 
@@ -191,70 +238,77 @@ class Zentrale:
         ]
         return not bekannt or STATE_HOME in bekannt
 
-    def finde_kategorie(self, name: str) -> ConfigSubentry:
-        """Kategorie über Kürzel oder Namen finden."""
-        kategorien = self.kategorien
-        if kat := kategorien.get(name) or kategorien.get(slugify(name)):
-            return kat
-        for kat in kategorien.values():
-            if kat.title.casefold() == name.strip().casefold():
-                return kat
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="kategorie_unbekannt",
-            translation_placeholders={
-                "kategorie": name,
-                "vorhanden": ", ".join(k.title for k in kategorien.values()) or "–",
-            },
-        )
-
     # ---- Versand --------------------------------------------------------
 
     async def async_senden(
         self,
-        kategorie: str,
-        text: str,
+        text: str = "",
         *,
+        meldung: str | None = None,
+        quelle: Quelle | None = None,
         titel: str | None = None,
+        werte: dict[str, Any] | None = None,
         url: str | None = None,
         wichtigkeit: str | None = None,
         ton: str | None = None,
         anruf: bool = False,
         tag: str | None = None,
+        regeln: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Nachricht nach den Regeln der Kategorie verschicken."""
-        kat = self.finde_kategorie(kategorie)
-        regeln = {**STANDARD_KATEGORIE, **kat.data}
+        """Nachricht nach ihren Einstellungen verschicken.
+
+        Eigene Einstellungen gehen vor, sonst gilt, was die Automation mitgibt.
+        """
+        if regeln is None:
+            regeln = self.regeln(quelle, meldung)
+        name = quelle.name if quelle else meldung or "Nachrichtenzentrale"
+        alle = {**(werte or {}), "titel": titel or "", "nachricht": text}
+        fertiger_titel = fuelle(regeln[CONF_TITEL], alle) or titel or name
         nachricht = Nachricht(
-            text=text,
-            titel=titel or kat.title,
-            gruppe=kat.title,
-            stufe=wichtigkeit or regeln[CONF_WICHTIGKEIT],
-            url=url or None,
-            ton=ton or regeln.get(CONF_TON),
+            # Nie leer: Bark verwirft Nachrichten ohne Text.
+            text=fuelle(regeln[CONF_NACHRICHT], alle) or text or fertiger_titel,
+            titel=fertiger_titel,
+            gruppe=name,
+            stufe=regeln[CONF_WICHTIGKEIT] or wichtigkeit or ACTIVE,
+            url=fuelle(regeln[CONF_LINK], alle) or url or None,
+            ton=regeln[CONF_TON] or ton or None,
             anruf=anruf,
             tag=tag or None,
+            icon=regeln[CONF_ICON] or None,
         )
+        herkunft = {
+            "schluessel": schluessel(quelle.id if quelle else ALLGEMEIN, meldung),
+            "meldung": meldung,
+        }
 
         if regeln[CONF_NUR_ZUHAUSE] and not self.jemand_zuhause():
-            return self._merke(nachricht, "unterdrueckt", grund="niemand_zuhause")
+            return self._merke(
+                nachricht, "unterdrueckt", grund="niemand_zuhause", herkunft=herkunft
+            )
 
         # Notfälle kommen immer durch, auch in der Ruhezeit.
         if nachricht.stufe != CRITICAL and self.ruhezeit_jetzt():
             if regeln[CONF_RUHEZEIT] == RUHE_VERWERFEN:
-                return self._merke(nachricht, "unterdrueckt", grund="ruhezeit")
+                return self._merke(
+                    nachricht, "unterdrueckt", grund="ruhezeit", herkunft=herkunft
+                )
             if regeln[CONF_RUHEZEIT] == RUHE_LEISE:
                 nachricht.stufe = PASSIVE
                 nachricht.anruf = False
 
+        gewaehlt = regeln[CONF_EMPFAENGER]
+        if gewaehlt is None:
+            gewaehlt = self.option(CONF_STANDARD_EMPFAENGER)
         ziele = [
             sub
             for kuerzel, sub in self.empfaenger.items()
-            if kuerzel in regeln[CONF_EMPFAENGER]
+            if gewaehlt is None or kuerzel in gewaehlt
         ]
         if not ziele:
-            return self._merke(nachricht, "unterdrueckt", grund="kein_empfaenger")
-        return await self._async_verteilen(nachricht, ziele)
+            return self._merke(
+                nachricht, "unterdrueckt", grund="kein_empfaenger", herkunft=herkunft
+            )
+        return await self._async_verteilen(nachricht, ziele, herkunft)
 
     async def async_test(self, empfaenger: str) -> dict[str, Any]:
         """Testnachricht an einen Empfänger, ohne Regeln."""
@@ -269,7 +323,10 @@ class Zentrale:
         )
 
     async def _async_verteilen(
-        self, nachricht: Nachricht, ziele: list[ConfigSubentry]
+        self,
+        nachricht: Nachricht,
+        ziele: list[ConfigSubentry],
+        herkunft: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         ergebnisse = await asyncio.gather(
             *(self._async_zustellen(nachricht, ziel) for ziel in ziele)
@@ -281,7 +338,9 @@ class Zentrale:
         }
         gesendet = [ziel.title for ziel in ziele if ziel.title not in fehler]
         status = "gesendet" if not fehler else "teilweise" if gesendet else "fehler"
-        eintrag = self._merke(nachricht, status, gesendet=gesendet, fehler=fehler)
+        eintrag = self._merke(
+            nachricht, status, gesendet=gesendet, fehler=fehler, herkunft=herkunft
+        )
         for name, err in fehler.items():
             _LOGGER.warning("Zustellung an %s fehlgeschlagen: %s", name, err)
         if not gesendet:
@@ -328,6 +387,8 @@ class Zentrale:
             daten["call"] = "1"
         if nachricht.tag:
             daten["id"] = nachricht.tag
+        if icon := self._icon_url(nachricht):
+            daten["icon"] = icon
 
         session = async_get_clientsession(self.hass)
         grund = ""
@@ -355,8 +416,20 @@ class Zentrale:
         """Dashboard-Pfade für Bark zur vollen Adresse ergänzen."""
         if not url.startswith("/"):
             return url
-        basis = self.hass.config.external_url or self.hass.config.internal_url
-        return f"{basis.rstrip('/')}{url}" if basis else url
+        basis = self.basis()
+        return f"{basis}{url}" if basis else url
+
+    def basis(self) -> str | None:
+        """Adresse von Home Assistant, möglichst von unterwegs erreichbar."""
+        try:
+            return get_url(self.hass, prefer_external=True).rstrip("/")
+        except NoURLAvailableError:
+            return None
+
+    def _icon_url(self, nachricht: Nachricht) -> str | None:
+        if not nachricht.icon or not (basis := self.basis()):
+            return None
+        return f"{basis}{ICON_URL}/{nachricht.icon}"
 
     async def _async_app(self, nachricht: Nachricht, dienst: str) -> None:
         push: dict[str, Any] = {
@@ -373,6 +446,8 @@ class Zentrale:
             daten |= {"url": nachricht.url, "clickAction": nachricht.url}
         if nachricht.tag:
             daten["tag"] = nachricht.tag
+        if icon := self._icon_url(nachricht):
+            daten["icon_url"] = icon  # nur Android
         try:
             async with asyncio.timeout(ZEITLIMIT * 2):
                 await self.hass.services.async_call(
@@ -401,10 +476,12 @@ class Zentrale:
         grund: str | None = None,
         gesendet: list[str] | None = None,
         fehler: dict[str, str] | None = None,
+        herkunft: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         eintrag = {
             "zeit": dt_util.now().isoformat(timespec="seconds"),
-            "kategorie": nachricht.gruppe,
+            "name": nachricht.gruppe,
+            **(herkunft or {}),
             "titel": nachricht.titel,
             "nachricht": nachricht.text,
             "wichtigkeit": nachricht.stufe,
@@ -418,3 +495,11 @@ class Zentrale:
         self._store.async_delay_save(self._daten, 10)
         self.melden()
         return eintrag
+
+
+def geladene_zentrale(hass: HomeAssistant) -> Zentrale | None:
+    """Die laufende Zentrale, falls eingerichtet."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            return entry.runtime_data
+    return None

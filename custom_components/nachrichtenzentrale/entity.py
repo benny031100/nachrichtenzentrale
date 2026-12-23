@@ -6,23 +6,13 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .const import ART_BARK, CONF_ART, CONF_KUERZEL, DOMAIN, SUB_KATEGORIE
+from .const import ART_BARK, CONF_ART, CONF_KUERZEL, DOMAIN
 from .zentrale import Zentrale
 
 
 def id_zentrale(zentrale: Zentrale, was: str) -> str:
     """Eindeutige ID einer Entität der Zentrale."""
     return f"{zentrale.entry.entry_id}-{was}"
-
-
-def id_kategorie(zentrale: Zentrale, kategorie: str) -> str:
-    """Eindeutige ID der Benachrichtigungs-Entität einer Kategorie."""
-    return f"{zentrale.entry.entry_id}-kategorie-{kategorie}"
-
-
-def id_schalter(zentrale: Zentrale, kategorie: str, empfaenger: str) -> str:
-    """Eindeutige ID eines Schalters."""
-    return f"{zentrale.entry.entry_id}-schalter-{kategorie}-{empfaenger}"
 
 
 def id_test(zentrale: Zentrale, empfaenger: str) -> str:
@@ -35,13 +25,7 @@ def erwartete_ids(zentrale: Zentrale) -> set[str]:
     return {
         id_zentrale(zentrale, "ruhezeit"),
         id_zentrale(zentrale, "letzte_nachricht"),
-        *(id_kategorie(zentrale, k) for k in zentrale.kategorien),
         *(id_test(zentrale, e) for e in zentrale.empfaenger),
-        *(
-            id_schalter(zentrale, k, e)
-            for k in zentrale.kategorien
-            for e in zentrale.empfaenger
-        ),
     }
 
 
@@ -52,7 +36,7 @@ class ZentraleEntity(Entity):
     _attr_should_poll = False
 
     def __init__(self, zentrale: Zentrale, sub: ConfigSubentry | None = None) -> None:
-        """Gerät zuordnen: Zentrale, Kategorie oder Empfänger."""
+        """Gerät zuordnen: Zentrale oder Empfänger."""
         self.zentrale = zentrale
         entry_id = zentrale.entry.entry_id
         if sub is None:
@@ -62,10 +46,7 @@ class ZentraleEntity(Entity):
                 entry_type=DeviceEntryType.SERVICE,
             )
             return
-        if sub.subentry_type == SUB_KATEGORIE:
-            modell = "Kategorie"
-        else:
-            modell = "Bark" if sub.data[CONF_ART] == ART_BARK else "Home-Assistant-App"
+        modell = "Bark" if sub.data[CONF_ART] == ART_BARK else "Home-Assistant-App"
         self._attr_device_info = DeviceInfo(
             identifiers={
                 (DOMAIN, f"{entry_id}-{sub.subentry_type}-{sub.data[CONF_KUERZEL]}")

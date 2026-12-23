@@ -1,15 +1,23 @@
 {
   "domain": "nachrichtenzentrale",
   "name": "Nachrichtenzentrale",
+  "after_dependencies": [
+    "automation",
+    "script"
+  ],
   "codeowners": [
     "@benny031100"
   ],
   "config_flow": true,
+  "dependencies": [
+    "http",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/benny031100/nachrichtenzentrale",
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/benny031100/nachrichtenzentrale/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.0.1"
+  "version": "1.1.0"
 }

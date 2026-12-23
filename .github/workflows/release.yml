@@ -22,8 +22,25 @@ jobs:
       - run: pip install -r requirements_test.txt
       - run: python scripts/test.py
 
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t nachrichtenzentrale app
+      - name: App startet und weist fremde Aufrufe ab
+        run: |
+          docker run -d --name app -e SUPERVISOR_TOKEN=test nachrichtenzentrale
+          for _ in $(seq 20); do
+            status=$(docker exec app curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/ || true)
+            [ "$status" = 403 ] && exit 0
+            sleep 1
+          done
+          docker logs app
+          exit 1
+
   release:
-    needs: test
+    needs: [test, app]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5

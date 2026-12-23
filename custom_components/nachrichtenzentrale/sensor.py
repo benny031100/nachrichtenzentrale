@@ -48,7 +48,7 @@ class LetzteNachricht(ZentraleEntity, SensorEntity):
         verlauf = self.zentrale.verlauf
         letzte = verlauf[0] if verlauf else {}
         return {
-            "kategorie": letzte.get("kategorie"),
+            "name": letzte.get("name"),
             "titel": letzte.get("titel"),
             "status": letzte.get("status"),
             "verlauf": verlauf[:20],

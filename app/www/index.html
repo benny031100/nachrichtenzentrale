@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Nachrichtenzentrale</title>
+  <link rel="icon" href="www/icon.png">
+  <link rel="stylesheet" href="www/style.css">
+</head>
+<body>
+  <header>
+    <h1>Nachrichtenzentrale</h1>
+    <nav id="reiter" role="tablist" aria-label="Bereiche"></nav>
+  </header>
+  <main id="inhalt" aria-live="polite"><p class="leise">Lade …</p></main>
+  <dialog id="dialog"></dialog>
+  <div id="hinweis" role="status" popover="manual"></div>
+  <script src="www/app.js" type="module"></script>
+</body>
+</html>

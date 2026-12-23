@@ -5,12 +5,10 @@
         "title": "Set up Nachrichtenzentrale",
         "description": "You add recipients afterwards on the integration page.",
         "data": {
-          "bark_url": "Address of your Bark server",
-          "startkategorien": "Initial categories"
+          "bark_url": "Address of your Bark server"
         },
         "data_description": {
-          "bark_url": "For example https://bark.example.com. Leave empty if you only use the Home Assistant app.",
-          "startkategorien": "Type your own names if you like. Everything can be changed later."
+          "bark_url": "For example https://bark.example.com. Leave empty if you only use the Home Assistant app."
         }
       },
       "reconfigure": {
@@ -45,7 +43,7 @@
           "verlauf_max": "Messages in history"
         },
         "data_description": {
-          "ruhe_aktiv": "What happens during quiet hours is set per category.",
+          "ruhe_aktiv": "What happens during quiet hours is set per message in the app.",
           "personen": "Leave empty for everyone. People without a known location are ignored."
         }
       }
@@ -70,8 +68,7 @@
           "title": "Bark device",
           "data": {
             "name": "Name",
-            "bark_key": "Bark key",
-            "kategorien": "Receives these categories"
+            "bark_key": "Bark key"
           },
           "data_description": {
             "name": "For example Ben's iPhone.",
@@ -82,8 +79,7 @@
           "title": "Device with Home Assistant app",
           "data": {
             "name": "Name",
-            "dienst": "Device",
-            "kategorien": "Receives these categories"
+            "dienst": "Device"
           }
         },
         "bark_bearbeiten": {
@@ -114,52 +110,6 @@
         "kein_bark_server": "Enter your Bark server first: three-dot menu of the integration, then “Reconfigure”.",
         "reconfigure_successful": "Saved."
       }
-    },
-    "kategorie": {
-      "initiate_flow": {
-        "user": "Add category",
-        "reconfigure": "Edit category"
-      },
-      "entry_type": "Category",
-      "step": {
-        "user": {
-          "title": "Add category",
-          "data": {
-            "name": "Name",
-            "empfaenger": "Goes to",
-            "wichtigkeit": "Importance",
-            "ruhezeit": "During quiet hours",
-            "nur_zuhause": "Only send when someone is home",
-            "ton": "Bark sound (optional)"
-          },
-          "data_description": {
-            "ton": "Name of a sound from the Bark app, e.g. alarm or bell.",
-            "wichtigkeit": "Critical always gets through, even during quiet hours."
-          }
-        },
-        "reconfigure": {
-          "title": "Edit category",
-          "data": {
-            "name": "Name",
-            "empfaenger": "Goes to",
-            "wichtigkeit": "Importance",
-            "ruhezeit": "During quiet hours",
-            "nur_zuhause": "Only send when someone is home",
-            "ton": "Bark sound (optional)"
-          },
-          "data_description": {
-            "ton": "Name of a sound from the Bark app, e.g. alarm or bell.",
-            "wichtigkeit": "Critical always gets through, even during quiet hours."
-          }
-        }
-      },
-      "error": {
-        "name_leer": "Please enter a name.",
-        "name_vorhanden": "This name already exists."
-      },
-      "abort": {
-        "reconfigure_successful": "Saved."
-      }
     }
   },
   "selector": {
@@ -169,13 +119,6 @@
         "active": "Normal",
         "time_sensitive": "Time sensitive, breaks through Focus",
         "critical": "Critical, loud even when muted"
-      }
-    },
-    "ruhezeit": {
-      "options": {
-        "leise": "Deliver silently",
-        "normal": "Send normally",
-        "verwerfen": "Do not send, only keep in history"
       }
     }
   },
@@ -199,19 +142,19 @@
   "services": {
     "senden": {
       "name": "Send message",
-      "description": "Sends a message to all recipients enabled for the category.",
+      "description": "Sends a message. Recipients, priority, icon, text and link are set in the Nachrichtenzentrale app.",
       "fields": {
-        "kategorie": {
-          "name": "Category",
-          "description": "Decides who gets the message."
+        "meldung": {
+          "name": "Message name",
+          "description": "Only needed if one automation sends several different messages. A fixed name, not a template."
         },
         "nachricht": {
           "name": "Message",
-          "description": "Message text."
+          "description": "Used unless a text is set in the app."
         },
         "titel": {
           "name": "Title",
-          "description": "Leave empty to use the category name."
+          "description": "Used unless a title is set in the app."
         },
         "url": {
           "name": "Link when tapped",
@@ -219,7 +162,7 @@
         },
         "wichtigkeit": {
           "name": "Importance",
-          "description": "Only set this to override the category."
+          "description": "Used unless a priority is set in the app."
         },
         "ton": {
           "name": "Bark sound",
@@ -232,6 +175,10 @@
         "tag": {
           "name": "Tag",
           "description": "A new message with the same tag replaces the old one."
+        },
+        "werte": {
+          "name": "Placeholder values",
+          "description": "Values you can use as placeholders in the text in the app."
         }
       }
     },
@@ -243,17 +190,14 @@
           "name": "Count",
           "description": "How many entries."
         },
-        "kategorie": {
-          "name": "Category",
-          "description": "Only this category."
+        "meldung": {
+          "name": "Message",
+          "description": "Only messages with this name or from this automation."
         }
       }
     }
   },
   "exceptions": {
-    "kategorie_unbekannt": {
-      "message": "Category “{kategorie}” does not exist. Available: {vorhanden}"
-    },
     "versand_fehlgeschlagen": {
       "message": "Message not delivered. {fehler}"
     },

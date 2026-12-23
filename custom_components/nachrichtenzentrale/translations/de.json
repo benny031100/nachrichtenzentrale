@@ -5,12 +5,10 @@
         "title": "Nachrichtenzentrale einrichten",
         "description": "Empfänger fügst du danach auf der Seite der Integration hinzu.",
         "data": {
-          "bark_url": "Adresse deines Bark-Servers",
-          "startkategorien": "Kategorien zum Start"
+          "bark_url": "Adresse deines Bark-Servers"
         },
         "data_description": {
-          "bark_url": "Zum Beispiel https://bark.example.com. Leer lassen, wenn du nur die Home-Assistant-App nutzt.",
-          "startkategorien": "Eigene Namen kannst du einfach eintippen. Später lässt sich alles ändern."
+          "bark_url": "Zum Beispiel https://bark.example.com. Leer lassen, wenn du nur die Home-Assistant-App nutzt."
         }
       },
       "reconfigure": {
@@ -45,7 +43,7 @@
           "verlauf_max": "Nachrichten im Verlauf"
         },
         "data_description": {
-          "ruhe_aktiv": "Was in der Ruhezeit passiert, stellst du pro Kategorie ein.",
+          "ruhe_aktiv": "Was in der Ruhezeit passiert, stellst du pro Nachricht in der App ein.",
           "personen": "Leer lassen für alle Personen. Personen ohne bekannten Standort zählen nicht mit."
         }
       }
@@ -70,8 +68,7 @@
           "title": "Bark-Gerät",
           "data": {
             "name": "Name",
-            "bark_key": "Bark-Key",
-            "kategorien": "Bekommt diese Kategorien"
+            "bark_key": "Bark-Key"
           },
           "data_description": {
             "name": "Zum Beispiel Max iPhone.",
@@ -82,8 +79,7 @@
           "title": "Gerät mit Home-Assistant-App",
           "data": {
             "name": "Name",
-            "dienst": "Gerät",
-            "kategorien": "Bekommt diese Kategorien"
+            "dienst": "Gerät"
           }
         },
         "bark_bearbeiten": {
@@ -114,52 +110,6 @@
         "kein_bark_server": "Trag zuerst deinen Bark-Server ein: Drei-Punkte-Menü der Integration, dann „Neu konfigurieren“.",
         "reconfigure_successful": "Gespeichert."
       }
-    },
-    "kategorie": {
-      "initiate_flow": {
-        "user": "Kategorie hinzufügen",
-        "reconfigure": "Kategorie bearbeiten"
-      },
-      "entry_type": "Kategorie",
-      "step": {
-        "user": {
-          "title": "Kategorie hinzufügen",
-          "data": {
-            "name": "Name",
-            "empfaenger": "Geht an",
-            "wichtigkeit": "Wichtigkeit",
-            "ruhezeit": "Während der Ruhezeit",
-            "nur_zuhause": "Nur senden, wenn jemand zuhause ist",
-            "ton": "Bark-Ton (optional)"
-          },
-          "data_description": {
-            "ton": "Name eines Tons aus der Bark-App, z. B. alarm oder bell.",
-            "wichtigkeit": "Notfall kommt immer durch, auch in der Ruhezeit."
-          }
-        },
-        "reconfigure": {
-          "title": "Kategorie bearbeiten",
-          "data": {
-            "name": "Name",
-            "empfaenger": "Geht an",
-            "wichtigkeit": "Wichtigkeit",
-            "ruhezeit": "Während der Ruhezeit",
-            "nur_zuhause": "Nur senden, wenn jemand zuhause ist",
-            "ton": "Bark-Ton (optional)"
-          },
-          "data_description": {
-            "ton": "Name eines Tons aus der Bark-App, z. B. alarm oder bell.",
-            "wichtigkeit": "Notfall kommt immer durch, auch in der Ruhezeit."
-          }
-        }
-      },
-      "error": {
-        "name_leer": "Bitte einen Namen eingeben.",
-        "name_vorhanden": "Diesen Namen gibt es schon."
-      },
-      "abort": {
-        "reconfigure_successful": "Gespeichert."
-      }
     }
   },
   "selector": {
@@ -169,13 +119,6 @@
         "active": "Normal",
         "time_sensitive": "Wichtig, auch im Fokus-Modus",
         "critical": "Notfall, laut auch bei Stummschaltung"
-      }
-    },
-    "ruhezeit": {
-      "options": {
-        "leise": "Leise zustellen",
-        "normal": "Ganz normal senden",
-        "verwerfen": "Nicht senden, nur im Verlauf merken"
       }
     }
   },
@@ -199,19 +142,19 @@
   "services": {
     "senden": {
       "name": "Nachricht senden",
-      "description": "Schickt eine Nachricht an alle Empfänger, die für die Kategorie eingeschaltet sind.",
+      "description": "Schickt eine Nachricht. Empfänger, Priorität, Icon, Text und Link stellst du in der App Nachrichtenzentrale ein.",
       "fields": {
-        "kategorie": {
-          "name": "Kategorie",
-          "description": "Bestimmt, wer die Nachricht bekommt."
+        "meldung": {
+          "name": "Name der Nachricht",
+          "description": "Nur nötig, wenn eine Automation mehrere verschiedene Nachrichten sendet. Fester Name, keine Vorlage."
         },
         "nachricht": {
           "name": "Nachricht",
-          "description": "Text der Nachricht."
+          "description": "Gilt, solange in der App kein eigener Text steht."
         },
         "titel": {
           "name": "Titel",
-          "description": "Leer lassen für den Namen der Kategorie."
+          "description": "Gilt, solange in der App kein eigener Titel steht."
         },
         "url": {
           "name": "Link beim Antippen",
@@ -219,7 +162,7 @@
         },
         "wichtigkeit": {
           "name": "Wichtigkeit",
-          "description": "Nur ausfüllen, wenn es von der Kategorie abweichen soll."
+          "description": "Gilt, solange in der App keine Priorität gewählt ist."
         },
         "ton": {
           "name": "Bark-Ton",
@@ -232,6 +175,10 @@
         "tag": {
           "name": "Kennung",
           "description": "Eine neue Nachricht mit gleicher Kennung ersetzt die alte."
+        },
+        "werte": {
+          "name": "Werte für Platzhalter",
+          "description": "Werte, die du in der App als Platzhalter im Text verwenden kannst."
         }
       }
     },
@@ -243,17 +190,14 @@
           "name": "Anzahl",
           "description": "Wie viele Einträge."
         },
-        "kategorie": {
-          "name": "Kategorie",
-          "description": "Nur diese Kategorie."
+        "meldung": {
+          "name": "Nachricht",
+          "description": "Nur Nachrichten mit diesem Namen oder aus dieser Automation."
         }
       }
     }
   },
   "exceptions": {
-    "kategorie_unbekannt": {
-      "message": "Die Kategorie „{kategorie}“ gibt es nicht. Vorhanden: {vorhanden}"
-    },
     "versand_fehlgeschlagen": {
       "message": "Nachricht nicht zugestellt. {fehler}"
     },
