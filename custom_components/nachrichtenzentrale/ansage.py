@@ -1,4 +1,4 @@
-"""Sprachausgabe auf Lautsprechern: HomePod, Echo und andere."""
+"""Sprachausgabe auf Lautsprechern: über Music Assistant und auf Echo-Geräten."""
 
 from __future__ import annotations
 
@@ -7,20 +7,28 @@ import logging
 import re
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import language as sprachen
 
-from .const import CONF_DIENST, CONF_LAUTSTAERKE, CONF_SIGNALTON, DOMAIN
+from .const import (
+    ART_LAUTSPRECHER,
+    CONF_ART,
+    CONF_DIENST,
+    CONF_LAUTSTAERKE,
+    CONF_SIGNALTON,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 CLOUD = "tts.home_assistant_cloud"
-KANN_ABSPIELEN = 512  # MediaPlayerEntityFeature.PLAY_MEDIA
 KANN_ANSAGEN = 1048576  # MediaPlayerEntityFeature.MEDIA_ANNOUNCE
 MUSIC_ASSISTANT = "music_assistant"
+# Integration, aus der die Lautsprecher einer Domain kommen.
+HERKUNFT = {"media_player": MUSIC_ASSISTANT, "notify": "alexa_devices"}
 
 MAX_TEXT = 600
 # So lange auf einen Fehler warten. Die Ansage selbst darf länger dauern.
@@ -45,9 +53,23 @@ def sprechtext(titel: str, text: str) -> str:
 
 
 @callback
-def lautsprecher(hass: HomeAssistant) -> list[dict[str, Any]]:
-    """Alles, worauf sich etwas ansagen lässt."""
+def lautsprecher(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
+    """Lautsprecher aus Music Assistant und Echo-Geräte.
+
+    Schon eingetragene andere Lautsprecher bleiben wählbar.
+    """
     registry = er.async_get(hass)
+    eingetragen = {
+        sub.data.get(CONF_DIENST)
+        for sub in entry.subentries.values()
+        if sub.data.get(CONF_ART) == ART_LAUTSPRECHER
+    }
+
+    def passt(state: State) -> bool:
+        reg = registry.async_get(state.entity_id)
+        return state.entity_id in eingetragen or (
+            reg is not None and reg.platform == HERKUNFT[state.domain]
+        )
 
     def eintrag(state: State) -> dict[str, Any]:
         reg = registry.async_get(state.entity_id)
@@ -61,21 +83,8 @@ def lautsprecher(hass: HomeAssistant) -> list[dict[str, Any]]:
             "lautstaerke": reg is not None and reg.platform == MUSIC_ASSISTANT,
         }
 
-    player = [
-        eintrag(s)
-        for s in hass.states.async_all("media_player")
-        if s.attributes.get("supported_features", 0) & KANN_ABSPIELEN
-        or s.state == STATE_UNAVAILABLE
-    ]
-    # Echo-Geräte kommen über „Alexa Devices“ als Benachrichtigungs-Entität.
-    echos = [
-        eintrag(s)
-        for s in hass.states.async_all("notify")
-        if (reg := registry.async_get(s.entity_id)) is not None
-        and reg.platform not in ("mobile_app", DOMAIN)
-    ]
     return sorted(
-        player + echos,
+        (eintrag(s) for s in hass.states.async_all(HERKUNFT) if passt(s)),
         key=lambda e: (not e["erreichbar"], not e["ansage"], e["name"].casefold()),
     )
 

@@ -23,8 +23,8 @@ Der QR-Leser ist [jsQR](https://github.com/cozmo/jsQR) (Apache-Lizenz 2.0).
 Unter „User“ > „Lautsprecher“ fügst du Lautsprecher hinzu, die Nachrichten vorlesen. Danach wählst du sie
 wie ein Gerät als Empfänger, auch für Schnellnachrichten wie „Essen ist fertig“.
 
-- **HomePod und andere:** am besten über Music Assistant. Dann läuft Musik nach der Ansage weiter, und
-  Lautstärke und Signalton sind einstellbar. Ohne Music Assistant endet laufende Musik.
+- **HomePod und andere:** Zur Auswahl stehen die Lautsprecher aus Music Assistant. Musik läuft nach der
+  Ansage weiter, Lautstärke und Signalton sind einstellbar.
 - **Echo:** zuerst in Home Assistant die Integration „Alexa Devices“ einrichten. Jedes Echo bietet dann zwei
   Einträge: „Announce“ mit Alexa-Signalton und „Speak“ ohne.
 - **Stimme:** unter „Einstellungen“ > „Sprachausgabe“. Echo-Geräte sprechen immer mit ihrer eigenen.

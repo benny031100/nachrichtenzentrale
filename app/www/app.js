@@ -1,4 +1,4 @@
-const VERSION = "3.2.0";
+const VERSION = "3.2.1";
 const REITER = {
   nachrichten: "Nachrichten",
   schreiben: "Schreiben",
@@ -1014,7 +1014,7 @@ function empfaenger() {
     ohne.length > 0 && karte("Ohne User", null,
       el("p", { className: "innen leise klein" }, "Öffne ein Gerät und ordne es einem User zu."), ...ohne.map(geraet)),
     karte("Lautsprecher", el("button", { onclick: () => lautsprecherDialog() }, "Hinzufügen"),
-      el("p", { className: "innen leise klein" }, "Lesen Nachrichten vor, z. B. auf HomePod oder Echo. Echo-Geräte erscheinen, sobald du in Home Assistant die Integration „Alexa Devices“ einrichtest."),
+      el("p", { className: "innen leise klein" }, "Lesen Nachrichten vor, z. B. auf dem HomePod. Zur Auswahl stehen die Lautsprecher aus Music Assistant. Echo-Geräte erscheinen, sobald du in Home Assistant die Integration „Alexa Devices“ einrichtest."),
       ...lautsprecher().map((g) => el("div", { className: "zeile" },
         el("span", { className: "mitte" }, el("span", { className: "titel" }, g.name),
           el("span", { className: "leise klein" }, stand.lautsprecher.find((l) => l.entity_id === g.dienst)?.name ?? `${g.dienst} fehlt`)),
@@ -1038,14 +1038,14 @@ function lautsprecherDialog(alt) {
   const zeichne = () => {
     const l = alle.find((x) => x.entity_id === entity.value);
     art.textContent = !l ? "" : l.ansage ? "Unterbricht Musik und spielt sie danach weiter."
-      : "Beendet laufende Musik. Gibt es denselben Lautsprecher auch über Music Assistant, nimm besser den.";
+      : "Beendet laufende Musik. Nimm besser einen Lautsprecher aus Music Assistant.";
     extra.hidden = !l?.lautstaerke;
   };
   entity.addEventListener("change", zeichne);
   zeichne();
   oeffne(alt ? alt.name : "Lautsprecher hinzufügen", alle.length ? el("div", {},
     feld("Lautsprecher", "l-geraet", entity, art), feld("Name", "l-name", name), extra)
-    : el("p", {}, "In Home Assistant ist noch kein passender Lautsprecher eingerichtet."), [
+    : el("p", {}, "Kein Lautsprecher gefunden. Richte in Home Assistant zuerst „Music Assistant“ ein, für Echo-Geräte „Alexa Devices“."), [
     alt && el("button", {
       type: "button", className: "weg",
       onclick: (ev) => mache(ev.target, async () => {

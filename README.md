@@ -3,8 +3,8 @@
 Verwaltet alle Benachrichtigungen von Home Assistant an einer Stelle. In einer App mit eigener
 Oberfläche legst du User mit ihren Geräten an und bestimmst für jede Automation, wer die Nachricht bekommt, mit welcher
 Priorität, welchem Icon, welchem Text und was sich beim Antippen öffnet.
-Zustellung über einen eigenen Bark-Server oder die Home-Assistant-App, dazu Ansagen auf HomePod, Echo
-und anderen Lautsprechern.
+Zustellung über einen eigenen Bark-Server oder die Home-Assistant-App, dazu Ansagen auf Lautsprechern
+aus Music Assistant und auf Echo-Geräten.
 
 Es gibt zwei Teile: Die Integration verschickt die Nachrichten, die App ist die Oberfläche dazu.
 

@@ -411,7 +411,7 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
             for name in hass.services.async_services_for_domain("notify")
             if name.startswith("mobile_app_")
         ),
-        "lautsprecher": lautsprecher(hass),
+        "lautsprecher": lautsprecher(hass, zentrale.entry),
         "tts_dienste": [
             {"entity_id": s.entity_id, "name": s.name}
             for s in hass.states.async_all("tts")

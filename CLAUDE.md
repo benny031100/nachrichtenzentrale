@@ -31,6 +31,7 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 - Einstellungen pro Nachricht stehen in den Optionen (`meldungen`) unter `automation:<id>/<meldung>`
   und lösen kein Neuladen aus. Dieser Schlüssel darf sich nicht ändern.
 - Empfängerlisten enthalten Gerätekürzel oder `user:<kürzel>`, `None` heißt Standardempfänger.
+- Als Lautsprecher stehen nur Geräte aus Music Assistant und Echo-Geräte („Alexa Devices“) zur Auswahl.
 - Lautsprecher gehören nie automatisch zu „alle“. Sie schweigen, wenn niemand zuhause ist, und in der
   Ruhezeit (außer Notfall), und ihre Ansagen werden nie aufgehoben oder nachgeholt.
 - Eigene Regeln stehen in den Optionen (`ausloeser`), ihre Nachricht unter `regel:<id>/` in `meldungen`.

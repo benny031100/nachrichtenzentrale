@@ -37,6 +37,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import slugify
 
+from .ansage import lautsprecher
 from .const import (
     ART_APP,
     ART_BARK,
@@ -112,10 +113,9 @@ def pruefe_empfaenger(
         errors[CONF_NAME] = "name_vorhanden"
     if art == ART_BARK and not KEY_MUSTER.fullmatch(wert):
         errors[CONF_BARK_KEY] = "ungueltiger_key"
-    if art == ART_LAUTSPRECHER and (
-        not wert.startswith(("media_player.", "notify."))
-        or hass.states.get(wert) is None
-    ):
+    if art == ART_LAUTSPRECHER and wert not in {
+        box["entity_id"] for box in lautsprecher(hass, entry)
+    }:
         errors[CONF_DIENST] = "lautsprecher_fehlt"
     if art == ART_APP and not hass.services.has_service(
         "notify", wert.removeprefix("notify.")
