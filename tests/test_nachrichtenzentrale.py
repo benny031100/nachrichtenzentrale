@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from datetime import timedelta
 import json
@@ -328,6 +329,87 @@ async def test_sicherung_mit_regeln(hass, e, ws):
     await ws("regel_loeschen",regel=i); await ws("einspielen",daten=d); s=await ws("stand"); assert i in s["regeln"] and len(s["schnell"])==1 and [m for m in s["meldungen"] if m["schluessel"]==f"regel:{i}/"][0]["einstellungen"]["empfaenger"]==["max_iphone"]
     await setze(hass,"zu","offen"); assert e.runtime_data.verlauf[0]["name"]=="Fenster"
     alt={k:v for k,v in d.items() if k not in ("ausloeser","schnell")}; await ws("einspielen",daten=alt); assert i in (await ws("stand"))["regeln"]  # Sicherung aus Version 2
+
+@pytest.fixture
+async def boxen(hass, ws, monkeypatch, entity_registry):
+    """HomePod über Music Assistant, einfacher Lautsprecher und Echo."""
+    from custom_components.nachrichtenzentrale import ansage
+    ma=entity_registry.async_get_or_create("media_player","music_assistant","1",suggested_object_id="homepod").entity_id
+    echo=entity_registry.async_get_or_create("notify","alexa_devices","1",suggested_object_id="echo_speak").entity_id
+    entity_registry.async_get_or_create("notify","mobile_app","1",suggested_object_id="handy")
+    hass.states.async_set(ma,"playing",{"friendly_name":"HomePod","supported_features":512|1048576}); hass.states.async_set("media_player.radio","off",{"friendly_name":"Radio","supported_features":512})
+    hass.states.async_set("media_player.tv","off",{"supported_features":1}); hass.states.async_set(echo,"unknown",{"friendly_name":"Echo"}); hass.states.async_set("notify.handy","unknown")
+    hass.states.async_set("person.max","home")
+    monkeypatch.setattr(ansage,"_tts_adresse",lambda hass,text,dienst,stimme: f"tts:{text}|{dienst}|{stimme}")
+    hass.gespielt=async_mock_service(hass,"media_player","play_media"); hass.echo=async_mock_service(hass,"notify","send_message")
+    await ws("empfaenger_speichern",art="lautsprecher",name="Wohnzimmer",wert=ma,lautstaerke=40,signalton=True,user="egal")
+    await ws("empfaenger_speichern",art="lautsprecher",name="Echo",wert=echo)
+
+async def test_lautsprecher_auswahl(hass, e, ws, boxen):
+    s=await ws("stand"); assert [(l["entity_id"],l["ansage"],l["lautstaerke"]) for l in s["lautsprecher"]]==[("notify.echo_speak",True,False),("media_player.homepod",True,True),("media_player.radio",False,False)]
+    assert [(g["name"],g["user"],g["lautstaerke"]) for g in s["empfaenger"] if g["art"]=="lautsprecher"]==[("Wohnzimmer",None,40),("Echo",None,0)]
+    assert (await send(hass,nachricht="x"))["empfaenger"]==["Max iPhone","Max iPad"] and not hass.gespielt  # „Alle“ meint keine Lautsprecher
+    await ws("empfaenger_speichern","lautsprecher_fehlt",art="lautsprecher",name="X",wert="media_player.weg"); await ws("empfaenger_speichern","lautsprecher_fehlt",art="lautsprecher",name="X",wert="light.lampe")
+    r=await ws("schreiben",empfaenger=["wohnzimmer","echo","max_iphone"],nachricht="Essen ist fertig 🍝"); assert r["empfaenger"]==["Max iPhone","Wohnzimmer","Echo"]
+    d=hass.gespielt[0].data; assert d["entity_id"]=="media_player.homepod" and d["media_content_id"]=="tts:Essen ist fertig.||" and d["announce"] and d["extra"]=={"use_pre_announce":True,"announce_volume":40}
+    assert dict(hass.echo[0].data)=={"entity_id":"notify.echo_speak","message":"Essen ist fertig."}
+    await ws("empfaenger_speichern",kuerzel="wohnzimmer",name="Wohnzimmer",wert="media_player.radio"); await ws("empfaenger_testen",kuerzel="wohnzimmer"); assert "extra" not in hass.gespielt[-1].data
+    sub=[x for x in e.subentries.values() if x.title=="Echo"][0]; f=await hass.config_entries.subentries.async_init((e.entry_id,"empfaenger"),context={"source":"reconfigure","subentry_id":sub.subentry_id}); assert f["reason"]=="nur_in_app"
+    d=await ws("sichern"); await ws("empfaenger_loeschen",kuerzel="echo"); assert (await ws("einspielen",daten=d))["ohne_key"]==[] and "echo" in e.runtime_data.empfaenger
+
+async def test_lautsprecher_regeln(hass, e, ws, boxen, freezer):
+    await hass.config.async_set_time_zone("Europe/Berlin"); freezer.move_to("2026-12-21 15:00:00+01:00"); n=lambda: len(hass.echo)
+    await stell(ws,empfaenger=["echo","max_iphone"],titel="🪫 Akku",nachricht="{g}: 12 %"); await send(hass,meldung="m",werte={"g":"Tür"}); assert hass.echo[-1].data["message"]=="Akku. Tür: 12 %."
+    await stell(ws,empfaenger=["echo","max_iphone"],ansage="Bitte {g} laden!",ruhezeit="normal"); await send(hass,meldung="m",werte={"g":"Tür"}); assert hass.echo[-1].data["message"]=="Bitte Tür laden!" and n()==2
+    hass.states.async_set("person.max","Arbeit"); r=await send(hass,meldung="m"); assert r["empfaenger"]==["Max iPhone"] and n()==2  # niemand zuhause
+    hass.states.async_set("person.max","home"); await stell(ws,empfaenger=["echo"],anwesenheit="unterwegs"); assert (await send(hass,meldung="m"))["status"]=="unterdrueckt" and n()==2
+    await ws("optionen",daten={"ruhe_aktiv":True}); freezer.move_to("2026-12-21 23:00:00+01:00")
+    for modus in ("normal","leise","sammeln","verwerfen"):
+        await stell(ws,empfaenger=["echo"],ruhezeit=modus); r=await send(hass,meldung="m"); assert (r["status"],r["grund"])==("unterdrueckt","ruhezeit"),modus
+    assert n()==2 and not (await ws("stand"))["wartend"]
+    await stell(ws,empfaenger=["echo","max_iphone"],ruhezeit="normal"); assert (await send(hass,meldung="m"))["empfaenger"]==["Max iPhone"]
+    await send(hass,meldung="m",wichtigkeit="critical",nachricht="Wasser"); assert n()==3  # Notfall
+
+async def test_lautsprecher_fehler(hass, e, ws, boxen, monkeypatch):
+    from custom_components.nachrichtenzentrale import ansage
+    hass.states.async_set("media_player.homepod","unavailable"); r=await ws("schreiben",empfaenger=["wohnzimmer","max_iphone"],nachricht="x"); assert r["status"]=="teilweise" and r["fehler"]=={"Wohnzimmer":"Lautsprecher nicht erreichbar"}
+    ende=asyncio.Event()
+    async def langsam(call): await ende.wait()
+    hass.services.async_register("notify","send_message",langsam); monkeypatch.setattr(ansage,"WARTEN",0.05)
+    r=await ws("schreiben",empfaenger=["echo"],nachricht="lang"); assert r["status"]=="gesendet"  # lange Ansagen halten nichts auf
+    ende.set(); await hass.async_block_till_done(wait_background_tasks=True)
+
+def test_sprechtext():
+    from custom_components.nachrichtenzentrale.ansage import sprechtext
+    assert sprechtext("Nachricht","Essen ist fertig!")=="Essen ist fertig!"
+    assert sprechtext("✅ Zugestellt (DHL)","Paket ist da\n\n• 21,5 °C – ok https://x.de/a?b")=="Zugestellt (DHL). Paket ist da. 21,5 °C – ok."
+    assert sprechtext("🎉","🎉")=="" and len(sprechtext("T","x"*2000))==600
+
+async def test_sprachdienst(hass, monkeypatch):
+    from types import SimpleNamespace as N
+    from custom_components.nachrichtenzentrale import ansage
+    sprachen={"tts.home_assistant_cloud":"de-DE","tts.englisch":None,"tts.anderer":"de"}
+    monkeypatch.setattr(ansage,"_sprache",lambda hass,d: sprachen[d])
+    with pytest.raises(HomeAssistantError): ansage.waehle_dienst(hass,"")
+    for t in ("anderer","englisch","home_assistant_cloud"): hass.states.async_set(f"tts.{t}","unknown")
+    assert ansage.waehle_dienst(hass,"")==("tts.home_assistant_cloud","de-DE") and ansage.waehle_dienst(hass,"tts.anderer")[0]=="tts.anderer" and ansage.waehle_dienst(hass,"tts.englisch")[0]=="tts.home_assistant_cloud"
+
+async def test_echter_sprachdienst(hass, e, ws):
+    """Ohne Attrappen: Stimme und Sprache kommen beim Sprachdienst von Home Assistant an."""
+    from homeassistant.components import tts
+    from homeassistant.components.tts.media_source import parse_media_source_id
+    hass.config.components.add("ffmpeg"); hass.config.language="de"
+    class Dienst(tts.TextToSpeechEntity):
+        _attr_name="Probe"; _attr_unique_id="probe"; _attr_default_language="en-US"; _attr_supported_languages=["en-US","de-DE","de-AT"]; _attr_supported_options=["voice"]
+        def async_get_supported_voices(self,language): return [tts.Voice("anna_"+language,"Anna")]
+    assert await async_setup_component(hass,"tts",{}); d=Dienst(); await hass.data["tts"].async_add_entities([d]); await hass.async_block_till_done()
+    assert (await ws("stand"))["tts_dienste"]==[{"entity_id":d.entity_id,"name":"Probe"}] and await ws("stimmen",dienst=d.entity_id)==[{"id":"anna_de-DE","name":"Anna"}]
+    hass.states.async_set("media_player.radio","off",{"supported_features":512}); hass.states.async_set("person.max","home"); g=async_mock_service(hass,"media_player","play_media")
+    await ws("empfaenger_speichern",art="lautsprecher",name="Radio",wert="media_player.radio")
+    async def sprich():
+        await ws("empfaenger_testen",kuerzel="radio"); q=g[-1].data["media_content_id"]; assert q.startswith("media-source://tts/"); return parse_media_source_id(q.removeprefix("media-source://tts/"))
+    q=await sprich(); assert q["message"]=="Testnachricht. Radio ist richtig eingerichtet." and q["options"]["language"]=="de-DE" and "voice" not in (q["options"]["options"] or {})
+    await ws("optionen",daten={"tts_dienst":d.entity_id,"tts_stimme":"anna_de-DE"}); assert (await sprich())["options"]["options"]["voice"]=="anna_de-DE"
 
 async def test_umstellung_von_version_2(hass,aioclient_mock,entity_registry):
     aioclient_mock.post(B+"/push",json={"code":200})

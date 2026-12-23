@@ -43,6 +43,7 @@ class Nachricht:
     anruf: bool = False
     tag: str | None = None
     icon: str | None = None
+    ansage: str | None = None
 
 
 def erledigt(regeln: dict[str, Any], state: State | None) -> bool:

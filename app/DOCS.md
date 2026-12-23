@@ -18,6 +18,21 @@ aus. Du kannst auch die ganze Adresse aus der Bark-App einfügen.
 
 Der QR-Leser ist [jsQR](https://github.com/cozmo/jsQR) (Apache-Lizenz 2.0).
 
+## Lautsprecher
+
+Unter „User“ > „Lautsprecher“ fügst du Lautsprecher hinzu, die Nachrichten vorlesen. Danach wählst du sie
+wie ein Gerät als Empfänger, auch für Schnellnachrichten wie „Essen ist fertig“.
+
+- **HomePod und andere:** am besten über Music Assistant. Dann läuft Musik nach der Ansage weiter, und
+  Lautstärke und Signalton sind einstellbar. Ohne Music Assistant endet laufende Musik.
+- **Echo:** zuerst in Home Assistant die Integration „Alexa Devices“ einrichten. Jedes Echo bietet dann zwei
+  Einträge: „Announce“ mit Alexa-Signalton und „Speak“ ohne.
+- **Stimme:** unter „Einstellungen“ > „Sprachausgabe“. Echo-Geräte sprechen immer mit ihrer eigenen.
+- **Gesprochener Text:** normal Titel und Text ohne Emojis und Links, pro Nachricht lässt sich ein eigener festlegen.
+
+Lautsprecher schweigen, wenn niemand zuhause ist, und in der Ruhezeit, außer bei Notfällen. Selbst
+geschriebene Nachrichten und Schnellnachrichten sprechen sie immer. Sie gehören nie automatisch zu „Alle“.
+
 ## Eigene Regeln
 
 Unter „Nachrichten“ legst du mit „Neue Regel“ eine Nachricht ohne Automation an: Entität suchen,

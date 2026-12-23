@@ -8,6 +8,7 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 
 - `custom_components/nachrichtenzentrale/zentrale.py`: Regeln, Versand (Bark, Home-Assistant-App), Verlauf
 - `ausloeser.py`: eigene Regeln ohne Automation
+- `ansage.py`: Sprachausgabe auf Lautsprechern (Geräte mit `art: lautsprecher`)
 - `warten.py`: aufgehobene Nachrichten, Zusammenfassung und Erinnerungen
 - `quellen.py`: findet Automationen und Skripte mit der Aktion `senden` und ordnet Aufrufe ihnen zu
 - `icons.py`: Icon-Ordner und Auslieferung ohne Anmeldung (die Bark-App lädt Icons selbst)
@@ -30,6 +31,8 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 - Einstellungen pro Nachricht stehen in den Optionen (`meldungen`) unter `automation:<id>/<meldung>`
   und lösen kein Neuladen aus. Dieser Schlüssel darf sich nicht ändern.
 - Empfängerlisten enthalten Gerätekürzel oder `user:<kürzel>`, `None` heißt Standardempfänger.
+- Lautsprecher gehören nie automatisch zu „alle“. Sie schweigen, wenn niemand zuhause ist, und in der
+  Ruhezeit (außer Notfall), und ihre Ansagen werden nie aufgehoben oder nachgeholt.
 - Eigene Regeln stehen in den Optionen (`ausloeser`), ihre Nachricht unter `regel:<id>/` in `meldungen`.
   Neustarts und Ausfälle (`unknown`, `unavailable`) dürfen keine Regel auslösen.
 - Die Karte ist für alle Benutzer: Ihre Befehle (`karte`, `abo`, `schnell_senden`) geben keine Einstellungen aus.

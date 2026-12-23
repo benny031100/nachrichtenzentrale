@@ -28,6 +28,8 @@ CONF_MELDUNGEN = "meldungen"
 CONF_USER = "user"
 CONF_AUSLOESER = "ausloeser"  # eigene Regeln, nach ID
 CONF_SCHNELL = "schnell"  # Schnellnachrichten, nach ID
+CONF_TTS_DIENST = "tts_dienst"  # leer: automatisch
+CONF_TTS_STIMME = "tts_stimme"
 
 # Eigene Regel
 CONF_ENTITY = "entity"
@@ -49,6 +51,9 @@ CONF_IM_BROWSER = "im_browser"  # Dashboards im Browser statt in der App öffnen
 CONF_KUERZEL = "kuerzel"
 ART_BARK = "bark"
 ART_APP = "app"
+ART_LAUTSPRECHER = "lautsprecher"  # CONF_DIENST ist hier die Entität
+CONF_LAUTSTAERKE = "lautstaerke"  # Prozent, 0 lässt sie unverändert
+CONF_SIGNALTON = "signalton"
 
 # Einstellungen einer Nachricht (CONF_EMPFAENGER enthält
 # Kürzel von Geräten und „user:“ mit dem Kürzel eines Users)
@@ -72,6 +77,7 @@ CONF_TITEL = "titel"
 CONF_NACHRICHT = "nachricht"
 CONF_LINK = "url"
 CONF_ICON = "icon"
+CONF_ANSAGE = "ansage"  # gesprochener Text, leer: Titel und Text
 
 PASSIVE = "passive"
 ACTIVE = "active"
@@ -127,6 +133,8 @@ STANDARD_OPTIONEN = {
     CONF_USER: {},
     CONF_AUSLOESER: {},
     CONF_SCHNELL: {},
+    CONF_TTS_DIENST: "",
+    CONF_TTS_STIMME: "",
 }
 # None oder leer: Es gilt, was die Automation mitgibt.
 STANDARD_MELDUNG = {
@@ -137,6 +145,7 @@ STANDARD_MELDUNG = {
     CONF_LINK: "",
     CONF_ICON: "",
     CONF_TON: "",
+    CONF_ANSAGE: "",
     CONF_RUHEZEIT: RUHE_LEISE,
     CONF_ANWESENHEIT: ANWESEND_EGAL,
     CONF_NACHHOLEN: False,

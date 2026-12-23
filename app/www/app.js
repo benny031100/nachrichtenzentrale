@@ -1,4 +1,4 @@
-const VERSION = "3.1.0";
+const VERSION = "3.2.0";
 const REITER = {
   nachrichten: "Nachrichten",
   schreiben: "Schreiben",
@@ -40,6 +40,7 @@ const FEHLER = {
   wert_keine_zahl: "Bitte eine Zahl eintragen, zum Beispiel 21,5.",
   wert_leer: "Bitte einen Zustand eintragen.",
   entity_fehlt: "Bitte eine Entität auswählen.",
+  lautsprecher_fehlt: "Diesen Lautsprecher gibt es in Home Assistant nicht mehr.",
   text_leer: "Bitte einen Titel oder Text eingeben.",
 };
 const GRUND = {
@@ -227,8 +228,10 @@ const karte = (titel, extra, ...inhalt) => el("section", { className: "karte" },
   el("div", { className: "kopf" }, el("h2", {}, titel), extra), ...inhalt);
 const istVorlage = (text) => /\{\{|\{%/.test(text);
 
-const geraeteVon = (user) => stand.empfaenger.filter((g) => g.user === user);
-const hatEmpfaenger = (auswahl) => auswahl === null ? stand.empfaenger.length > 0
+const istLautsprecher = (g) => g.art === "lautsprecher";
+const lautsprecher = () => stand.empfaenger.filter(istLautsprecher);
+const geraeteVon = (user) => stand.empfaenger.filter((g) => g.user === user && !istLautsprecher(g));
+const hatEmpfaenger = (auswahl) => auswahl === null ? stand.empfaenger.some((g) => !istLautsprecher(g))
   : stand.empfaenger.some((g) => auswahl.includes(g.kuerzel) || auswahl.includes(`user:${g.user}`));
 
 /** Auswahl in Worten: User mit Namen, einzelne Geräte mit Gerätenamen. */
@@ -266,7 +269,8 @@ function empfaengerWahl(start) {
         schalter(`user:${u.kuerzel}`, "Alle Geräte"),
         ...(gewaehlt.has(`user:${u.kuerzel}`) ? [] : geraeteVon(u.kuerzel).map((g) => schalter(g.kuerzel, g.name))),
       ])),
-      ...(ohne.length ? [zeile(stand.user.length ? "Ohne User" : "Geräte", ohne.map((g) => schalter(g.kuerzel, g.name)))] : []));
+      ...(ohne.length ? [zeile(stand.user.length ? "Ohne User" : "Geräte", ohne.map((g) => schalter(g.kuerzel, g.name)))] : []),
+      ...(lautsprecher().length ? [zeile("Lautsprecher", lautsprecher().map((g) => schalter(g.kuerzel, g.name)))] : []));
     if (!knoten.children.length) knoten.append(el("span", { className: "leise" }, "Noch keine Geräte angelegt."));
   }
   zeichne();
@@ -363,7 +367,7 @@ function neueRegel() {
     schluessel: null, art: "regel", name: "", meldung: "", gefunden: true, eingestellt: false, aktiv: true,
     regel: { name: "", entity: "", bedingung: "ist", wert: "", dauer: 0, aktiv: true },
     einstellungen: {
-      empfaenger: null, wichtigkeit: "active", titel: "", nachricht: "", url: "", icon: "", ton: "", ruhezeit: "leise",
+      empfaenger: null, wichtigkeit: "active", titel: "", nachricht: "", url: "", icon: "", ton: "", ansage: "", ruhezeit: "leise",
       anwesenheit: "egal", nachholen: false, sperre: 0, sperre_art: "inhalt", ersetzen: "nein", kennung: "",
       erinnern: 0, erinnern_max: 3, erledigt_entity: "", erledigt_zustand: "", erledigt_ist: true,
     },
@@ -609,6 +613,8 @@ function nachrichtDialog(m) {
   }, e.ruhezeit);
   const ton = el("input", { id: "f-ton", value: e.ton, placeholder: "z. B. bell oder alarm" });
 
+  const ansage = el("textarea", { id: "f-ansage", value: e.ansage ?? "", placeholder: "Titel und Text" });
+
   // Anwesenheit
   const nachholen = el("input", { type: "checkbox", checked: e.nachholen });
   const nachholenZeile = el("label", { className: "haken" }, nachholen, "Beim Heimkommen nachholen");
@@ -653,7 +659,7 @@ function nachrichtDialog(m) {
   const daten = () => ({
     empfaenger: standard ? null : wahl.wert(), wichtigkeit: e.wichtigkeit, icon: e.icon,
     titel: titelFeld.value.trim(), nachricht: textFeld.value.trim(), url: link.wert(),
-    ruhezeit: ruhe.value, ton: ton.value.trim(), anwesenheit: e.anwesenheit, nachholen: nachholen.checked,
+    ruhezeit: ruhe.value, ton: ton.value.trim(), ansage: ansage.value.trim(), anwesenheit: e.anwesenheit, nachholen: nachholen.checked,
     sperre: Number(sperre.value) || 0, sperre_art: sperreArt.value,
     ersetzen: e.ersetzen, kennung: kennung.value.trim(),
     erinnern: erinnert ? Number(erinnern.value) || 0 : 0, erinnern_max: Number(erinnernMax.value) || 1, ...fertig.wert(),
@@ -677,6 +683,10 @@ function nachrichtDialog(m) {
     feld("Beim Antippen öffnen", null, link.knoten),
     feld("Anwesenheit", null, anwesend, anwesendText, nachholenZeile, nachholenText),
     feld("In der Ruhezeit", "f-ruhe", ruhe),
+    lautsprecher().length > 0 && el("details", { open: Boolean(e.ansage) }, el("summary", {}, "Ansage auf Lautsprechern"),
+      feld("Gesprochener Text", "f-ansage", ansage,
+        el("span", { className: "leise klein" }, "Leer lassen, um Titel und Text vorzulesen. Lautsprecher schweigen, wenn niemand zuhause ist, und in der Ruhezeit (außer bei Notfällen)."),
+        platzhalter(werte, () => ansage))),
     el("details", { open: erinnert }, el("summary", {}, "Erinnern, bis es erledigt ist"),
       el("label", { className: "haken" }, erinnernAn, "Erinnerungen schicken"), erinnernBlock),
     el("details", { open: e.sperre > 0 || e.ersetzen !== "nein" }, el("summary", {}, "Doppelte und ältere Nachrichten"),
@@ -1003,8 +1013,73 @@ function empfaenger() {
       el("div", { className: "zeile" }, el("button", { onclick: () => geraetDialog(null, u.kuerzel) }, "Gerät hinzufügen")))),
     ohne.length > 0 && karte("Ohne User", null,
       el("p", { className: "innen leise klein" }, "Öffne ein Gerät und ordne es einem User zu."), ...ohne.map(geraet)),
+    karte("Lautsprecher", el("button", { onclick: () => lautsprecherDialog() }, "Hinzufügen"),
+      el("p", { className: "innen leise klein" }, "Lesen Nachrichten vor, z. B. auf HomePod oder Echo. Echo-Geräte erscheinen, sobald du in Home Assistant die Integration „Alexa Devices“ einrichtest."),
+      ...lautsprecher().map((g) => el("div", { className: "zeile" },
+        el("span", { className: "mitte" }, el("span", { className: "titel" }, g.name),
+          el("span", { className: "leise klein" }, stand.lautsprecher.find((l) => l.entity_id === g.dienst)?.name ?? `${g.dienst} fehlt`)),
+        el("span", { className: "reihe" },
+          el("button", { "aria-label": `${g.name} testen`, onclick: (ev) => mache(ev.target, async () => hinweis(ergebnisText(await rufe("empfaenger_testen", { kuerzel: g.kuerzel })))) }, "Testen"),
+          el("button", { "aria-label": `${g.name} bearbeiten`, onclick: () => lautsprecherDialog(g) }, "Bearbeiten"))))),
     !stand.user.length && !ohne.length && karte("Noch keine User", null, el("p", { className: "innen" }, "Leg den ersten User an, danach fügst du seine Geräte hinzu.")),
   ];
+}
+
+function lautsprecherDialog(alt) {
+  const alle = stand.lautsprecher;
+  const name = el("input", { id: "l-name", value: alt?.name ?? "", placeholder: "z. B. Küche", autocomplete: "off" });
+  const beschreibung = (l) => `${l.name}${l.erreichbar ? "" : " (nicht erreichbar)"}`;
+  const entity = auswahlFeld("l-geraet", Object.fromEntries(alle.map((l) => [l.entity_id, beschreibung(l)])), alt?.dienst);
+  const art = el("span", { className: "leise klein" });
+  const laut = zahl("l-laut", alt?.lautstaerke ?? 0, 0, 100);
+  const signal = el("input", { type: "checkbox", checked: alt?.signalton ?? true });
+  const extra = el("div", {}, feld("Lautstärke in Prozent", "l-laut", laut, el("span", { className: "leise klein" }, "Nur für die Ansage. 0 heißt: unverändert.")),
+    el("label", { className: "haken" }, signal, "Vorher einen Signalton spielen"));
+  const zeichne = () => {
+    const l = alle.find((x) => x.entity_id === entity.value);
+    art.textContent = !l ? "" : l.ansage ? "Unterbricht Musik und spielt sie danach weiter."
+      : "Beendet laufende Musik. Gibt es denselben Lautsprecher auch über Music Assistant, nimm besser den.";
+    extra.hidden = !l?.lautstaerke;
+  };
+  entity.addEventListener("change", zeichne);
+  zeichne();
+  oeffne(alt ? alt.name : "Lautsprecher hinzufügen", alle.length ? el("div", {},
+    feld("Lautsprecher", "l-geraet", entity, art), feld("Name", "l-name", name), extra)
+    : el("p", {}, "In Home Assistant ist noch kein passender Lautsprecher eingerichtet."), [
+    alt && el("button", {
+      type: "button", className: "weg",
+      onclick: (ev) => mache(ev.target, async () => {
+        if (!confirm(`Lautsprecher „${alt.name}“ löschen?`)) return;
+        await rufe("empfaenger_loeschen", { kuerzel: alt.kuerzel });
+        dialog.close();
+        await lade();
+      }),
+    }, "Löschen"),
+  ], () => rufe("empfaenger_speichern", {
+    ...(alt && { kuerzel: alt.kuerzel }), art: "lautsprecher", name: name.value, wert: entity.value ?? "",
+    lautstaerke: Number(laut.value) || 0, signalton: signal.checked,
+  }));
+}
+
+/** Einstellungen: Dienst und Stimme. */
+function spracheKarte(formular) {
+  const o = stand.optionen;
+  const dienst = auswahlFeld("s-tts", { "": "Automatisch", ...Object.fromEntries(stand.tts_dienste.map((d) => [d.entity_id, d.name])) }, o.tts_dienst);
+  const stimme = auswahlFeld("s-stimme", { "": "Standard" }, "");
+  const stimmeFeld = feld("Stimme", "s-stimme", stimme);
+  const ladeStimmen = async (gewaehlt) => {
+    const id = dienst.value;
+    stimmeFeld.hidden = !id;
+    let liste = [];
+    if (id) try { liste = await rufe("stimmen", { dienst: id }); } catch (err) { hinweis(err.message); }
+    if (dienst.value !== id) return;
+    stimme.replaceChildren(...[["", "Standard"], ...liste.map((v) => [v.id, v.name])].map(([v, t]) => el("option", { value: v, selected: v === gewaehlt }, t)));
+  };
+  dienst.addEventListener("change", () => ladeStimmen(""));
+  ladeStimmen(o.tts_stimme);
+  return formular("Sprachausgabe", () => rufe("optionen", { daten: { tts_dienst: dienst.value, tts_stimme: dienst.value ? stimme.value : "" } }),
+    feld("Sprachdienst", "s-tts", dienst), stimmeFeld,
+    el("p", { className: "leise klein" }, "Echo-Geräte sprechen immer mit der Stimme von Alexa."));
 }
 
 const appName = (dienst) => dienst.replace("notify.mobile_app_", "").replaceAll("_", " ");
@@ -1379,7 +1454,7 @@ function einstellungen() {
   return [
     formular("Bark-Server", () => rufe("server", { bark_url: adresse.value }), stand.bark_url && barkZeile(), feld("Adresse", "s-adresse", adresse)),
     formular("Standardempfänger", () => rufe("optionen", { daten: { standard_empfaenger: alle ? null : wahl.wert() } }),
-      el("p", { className: "leise klein" }, "Bekommen jede Nachricht, für die du keine eigenen Empfänger gewählt hast."),
+      el("p", { className: "leise klein" }, "Bekommen jede Nachricht, für die du keine eigenen Empfänger gewählt hast. Lautsprecher gehören nur dazu, wenn du sie auswählst."),
       el("div", { className: "feld" },
         auswahl("standardart", [["alle", "Alle"], ["eigene", "Selbst wählen"]], alle ? "alle" : "eigene",
           (ev) => { alle = ev.target.value === "alle"; wahl.knoten.hidden = alle; }),
@@ -1392,6 +1467,7 @@ function einstellungen() {
       stand.personen.length > 0 && feld("Wer bei „Jemand zuhause“ zählt", null, personen,
         el("span", { className: "leise klein" }, "Nichts auswählen heißt: alle Personen.")),
       feld("Nachrichten im Verlauf", "s-anzahl", anzahl)),
+    stand.tts_dienste.length > 0 && spracheKarte(formular),
     sicherungKarte(),
     el("p", { className: "leise klein" }, `Version ${stand.version}`),
   ];

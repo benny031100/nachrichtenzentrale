@@ -108,7 +108,8 @@
       },
       "abort": {
         "kein_bark_server": "Trag zuerst deinen Bark-Server ein: Drei-Punkte-Menü der Integration, dann „Neu konfigurieren“.",
-        "reconfigure_successful": "Gespeichert."
+        "reconfigure_successful": "Gespeichert.",
+        "nur_in_app": "Lautsprecher bearbeitest du in der App Nachrichtenzentrale unter „User“."
       }
     }
   },

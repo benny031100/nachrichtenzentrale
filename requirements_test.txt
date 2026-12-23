@@ -1,1 +1,4 @@
 pytest-homeassistant-custom-component==0.13.375
+# Für die Sprachausgabe, wie in den Integrationen tts und ffmpeg
+mutagen==1.48.1
+ha-ffmpeg==3.2.2

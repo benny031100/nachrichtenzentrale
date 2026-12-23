@@ -40,6 +40,7 @@ from homeassistant.util import slugify
 from .const import (
     ART_APP,
     ART_BARK,
+    ART_LAUTSPRECHER,
     CONF_ART,
     CONF_BARK_KEY,
     CONF_BARK_URL,
@@ -111,6 +112,11 @@ def pruefe_empfaenger(
         errors[CONF_NAME] = "name_vorhanden"
     if art == ART_BARK and not KEY_MUSTER.fullmatch(wert):
         errors[CONF_BARK_KEY] = "ungueltiger_key"
+    if art == ART_LAUTSPRECHER and (
+        not wert.startswith(("media_player.", "notify."))
+        or hass.states.get(wert) is None
+    ):
+        errors[CONF_DIENST] = "lautsprecher_fehlt"
     if art == ART_APP and not hass.services.has_service(
         "notify", wert.removeprefix("notify.")
     ):
@@ -263,6 +269,8 @@ class EmpfaengerFlow(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Zum passenden Formular springen."""
+        if self._get_reconfigure_subentry().data[CONF_ART] == ART_LAUTSPRECHER:
+            return self.async_abort(reason="nur_in_app")
         if self._get_reconfigure_subentry().data[CONF_ART] == ART_BARK:
             return await self.async_step_bark_bearbeiten()
         return await self.async_step_app_bearbeiten()

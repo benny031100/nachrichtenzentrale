@@ -108,7 +108,8 @@
       },
       "abort": {
         "kein_bark_server": "Enter your Bark server first: three-dot menu of the integration, then “Reconfigure”.",
-        "reconfigure_successful": "Saved."
+        "reconfigure_successful": "Saved.",
+        "nur_in_app": "Edit speakers in the Nachrichtenzentrale app under “User”."
       }
     }
   },

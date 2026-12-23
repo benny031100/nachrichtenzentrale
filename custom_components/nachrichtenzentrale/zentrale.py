@@ -38,6 +38,8 @@ from .const import (
     ANWESEND_UNTERWEGS,
     ANWESEND_ZUHAUSE,
     ART_BARK,
+    ART_LAUTSPRECHER,
+    CONF_ANSAGE,
     CONF_ANWESENHEIT,
     CONF_ART,
     CONF_AUSLOESER,
@@ -68,6 +70,8 @@ from .const import (
     CONF_STANDARD_EMPFAENGER,
     CONF_TITEL,
     CONF_TON,
+    CONF_TTS_DIENST,
+    CONF_TTS_STIMME,
     CONF_USER,
     CONF_VERLAUF_MAX,
     CONF_WICHTIGKEIT,
@@ -87,6 +91,7 @@ from .const import (
     TIME_SENSITIVE,
     USER_VORSATZ,
 )
+from .ansage import Ansager, sprechtext
 from .ausloeser import Ausloeser, quelle as regel_quelle, werte as regel_werte
 from .icons import ICON_URL
 from .quellen import ALLGEMEIN, Quelle, Quellen, schluessel
@@ -114,6 +119,11 @@ PLATZHALTER = re.compile(r"\{(\w+)\}")
 
 BARK_LEVEL = {TIME_SENSITIVE: "timeSensitive"}
 APP_LEVEL = {TIME_SENSITIVE: "time-sensitive"}
+
+def ist_lautsprecher(geraet: ConfigSubentry) -> bool:
+    """Spricht dieses Gerät die Nachricht aus?"""
+    return geraet.data[CONF_ART] == ART_LAUTSPRECHER
+
 
 type ZentraleEntry = ConfigEntry[Zentrale]
 
@@ -157,6 +167,7 @@ class Zentrale:
         self.entry = entry
         self.quellen = Quellen(hass)
         self.warteliste = Warteliste()
+        self.ansager = Ansager(hass)
         self.ausloeser = Ausloeser(hass, self._async_regel)
         self.bark: dict[str, Any] = {
             "erreichbar": None,
@@ -402,26 +413,36 @@ class Zentrale:
         return self._ist_da(self.user.get(user or "", {}).get(CONF_PERSON))
 
     def ziele(self, auswahl: list[str] | None) -> list[ConfigSubentry]:
-        """Geräte zu einer Auswahl aus Usern und Geräten, None heißt alle."""
+        """Geräte zu einer Auswahl aus Usern und Geräten.
+
+        None heißt alle, aber Lautsprecher nur, wenn sie ausdrücklich gewählt sind.
+        """
         return [
             sub
             for kuerzel, sub in self.empfaenger.items()
-            if auswahl is None
-            or kuerzel in auswahl
-            or f"{USER_VORSATZ}{self.user_von(sub)}" in auswahl
+            if (not ist_lautsprecher(sub) if auswahl is None else kuerzel in auswahl)
+            or f"{USER_VORSATZ}{self.user_von(sub)}" in (auswahl or [])
         ]
 
     def _nach_anwesenheit(
         self, ziele: list[ConfigSubentry], anwesenheit: str
     ) -> list[ConfigSubentry]:
         """Geräte, deren User gerade passend da oder weg ist."""
-        if anwesenheit == ANWESEND_JEMAND:
-            return ziele if self.jemand_zuhause() else []
-        if anwesenheit == ANWESEND_EGAL:
-            return ziele
-        falsch = anwesenheit != ANWESEND_ZUHAUSE
-        # Ohne bekannten Standort wird im Zweifel gesendet.
-        return [z for z in ziele if self.user_zuhause(self.user_von(z)) is not falsch]
+        jemand = self.jemand_zuhause()
+
+        def passt(ziel: ConfigSubentry) -> bool:
+            if ist_lautsprecher(ziel):
+                # In ein leeres Zuhause spricht niemand.
+                return jemand and anwesenheit != ANWESEND_UNTERWEGS
+            if anwesenheit == ANWESEND_EGAL:
+                return True
+            if anwesenheit == ANWESEND_JEMAND:
+                return jemand
+            falsch = anwesenheit != ANWESEND_ZUHAUSE
+            # Ohne bekannten Standort wird im Zweifel gesendet.
+            return self.user_zuhause(self.user_von(ziel)) is not falsch
+
+        return [ziel for ziel in ziele if passt(ziel)]
 
     def _doppelt(self, key: str, nachricht: Nachricht, regeln: dict[str, Any]) -> str:
         """Kennung der Sperre, unter der gleiche Nachrichten zählen."""
@@ -468,6 +489,7 @@ class Zentrale:
             anruf=anruf,
             tag=tag or None,
             icon=regeln[CONF_ICON] or None,
+            ansage=fuelle(regeln[CONF_ANSAGE], alle) or None,
         )
         if regeln[CONF_ERSETZEN] == ERSETZEN_KENNUNG and regeln[CONF_KENNUNG]:
             # Gilt für alle Nachrichten einer Automation mit derselben Kennung.
@@ -519,6 +541,10 @@ class Zentrale:
         wartet: list[ConfigSubentry] = []
 
         def hebe_auf(auf: str, geraete: list[ConfigSubentry]) -> None:
+            # Eine Ansage Stunden später hilft niemandem.
+            geraete = [g for g in geraete if not ist_lautsprecher(g)]
+            if not geraete:
+                return
             self.warteliste.hebe_auf(
                 auf,
                 nachricht,
@@ -542,8 +568,12 @@ class Zentrale:
                 if modus == RUHE_SAMMELN:
                     hebe_auf(RUHE, jetzt)
                 jetzt = []
-            elif modus == RUHE_LEISE:
-                nachricht = replace(nachricht, stufe=PASSIVE, anruf=False)
+            else:
+                if modus == RUHE_LEISE:
+                    nachricht = replace(nachricht, stufe=PASSIVE, anruf=False)
+                # Lautsprecher bleiben in der Ruhezeit immer still.
+                if not (jetzt := [z for z in jetzt if not ist_lautsprecher(z)]):
+                    grund = "ruhezeit"
 
         if jetzt:
             return await self._async_verteilen(nachricht, jetzt, herkunft, wartet)
@@ -635,7 +665,7 @@ class Zentrale:
         angekommen: list[ConfigSubentry],
     ) -> list[str]:
         """User, bei denen Bark ganz ausfiel, über die App erreichen."""
-        erreicht = {self.user_von(z) for z in angekommen}
+        erreicht = {self.user_von(z) for z in angekommen if not ist_lautsprecher(z)}
         gesendet = []
         for kuerzel in dict.fromkeys(
             self.user_von(z) for z in ziele if z.data[CONF_ART] == ART_BARK
@@ -661,6 +691,8 @@ class Zentrale:
         try:
             if ziel.data[CONF_ART] == ART_BARK:
                 await self._async_bark(nachricht, ziel)
+            elif ist_lautsprecher(ziel):
+                await self._async_ansage(nachricht, ziel)
             else:
                 await self._async_app(nachricht, ziel.data[CONF_DIENST])
         except VersandFehler as err:
@@ -743,6 +775,22 @@ class Zentrale:
         if not nachricht.icon or not (basis := self.basis()):
             return None
         return f"{basis}{ICON_URL}/{nachricht.icon}"
+
+    async def _async_ansage(self, nachricht: Nachricht, ziel: ConfigSubentry) -> None:
+        text = sprechtext(
+            nachricht.ansage or nachricht.titel, nachricht.ansage or nachricht.text
+        )
+        if not text:
+            raise VersandFehler("Kein Text zum Vorlesen")
+        try:
+            await self.ansager.async_sprich(
+                text,
+                dict(ziel.data),
+                self.option(CONF_TTS_DIENST),
+                self.option(CONF_TTS_STIMME),
+            )
+        except HomeAssistantError as err:
+            raise VersandFehler(str(err) or type(err).__name__) from err
 
     async def _async_app(self, nachricht: Nachricht, dienst: str) -> None:
         push: dict[str, Any] = {
@@ -880,7 +928,10 @@ class Zentrale:
         stumm = (
             nachricht.stufe != CRITICAL
             and self.ruhezeit_jetzt()
-            and regeln[CONF_RUHEZEIT] in (RUHE_VERWERFEN, RUHE_SAMMELN)
+            and (
+                regeln[CONF_RUHEZEIT] in (RUHE_VERWERFEN, RUHE_SAMMELN)
+                or all(ist_lautsprecher(z) for z in ziele)
+            )
         )
         if stumm or not ziele:
             return  # Zählt nicht mit, später neuer Versuch.

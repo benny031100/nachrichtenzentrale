@@ -6,7 +6,14 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .const import ART_BARK, CONF_ART, CONF_BARK_URL, CONF_KUERZEL, DOMAIN
+from .const import (
+    ART_BARK,
+    ART_LAUTSPRECHER,
+    CONF_ART,
+    CONF_BARK_URL,
+    CONF_KUERZEL,
+    DOMAIN,
+)
 from .zentrale import Zentrale
 
 
@@ -51,7 +58,9 @@ class ZentraleEntity(Entity):
                 entry_type=DeviceEntryType.SERVICE,
             )
             return
-        modell = "Bark" if sub.data[CONF_ART] == ART_BARK else "Home-Assistant-App"
+        modell = {ART_BARK: "Bark", ART_LAUTSPRECHER: "Lautsprecher"}.get(
+            sub.data[CONF_ART], "Home-Assistant-App"
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={
                 (DOMAIN, f"{entry_id}-{sub.subentry_type}-{sub.data[CONF_KUERZEL]}")

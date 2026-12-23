@@ -22,6 +22,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import async_get_integration
 
+from .ansage import lautsprecher, stimmen
 from .ausloeser import ART_REGEL, REGEL_SCHEMA, werte as regel_werte
 from .config_flow import neues_kuerzel, pruefe_bark, pruefe_empfaenger
 from .const import (
@@ -30,6 +31,8 @@ from .const import (
     ANWESENHEITEN,
     ART_APP,
     ART_BARK,
+    ART_LAUTSPRECHER,
+    CONF_ANSAGE,
     CONF_ANWESENHEIT,
     CONF_ART,
     CONF_AUSLOESER,
@@ -49,6 +52,7 @@ from .const import (
     CONF_IM_BROWSER,
     CONF_KENNUNG,
     CONF_KUERZEL,
+    CONF_LAUTSTAERKE,
     CONF_LINK,
     CONF_MELDUNGEN,
     CONF_NACHHOLEN,
@@ -60,11 +64,14 @@ from .const import (
     CONF_RUHE_VON,
     CONF_RUHEZEIT,
     CONF_SCHNELL,
+    CONF_SIGNALTON,
     CONF_SPERRE,
     CONF_SPERRE_ART,
     CONF_STANDARD_EMPFAENGER,
     CONF_TITEL,
     CONF_TON,
+    CONF_TTS_DIENST,
+    CONF_TTS_STIMME,
     CONF_USER,
     CONF_VERLAUF_MAX,
     CONF_WICHTIGKEIT,
@@ -97,6 +104,13 @@ def _uhrzeit(wert: Any) -> str:
     return cv.time(wert).isoformat()
 
 
+ARTEN = [ART_BARK, ART_APP, ART_LAUTSPRECHER]
+LAUT_FELDER = {
+    vol.Optional(CONF_LAUTSTAERKE): vol.All(
+        vol.Coerce(int), vol.Range(min=0, max=100)
+    ),
+    vol.Optional(CONF_SIGNALTON): cv.boolean,
+}
 ICON_FELD = vol.Any("", cv.matches_regex(DATEI_MUSTER.pattern + "$"))
 MINUTEN = vol.All(vol.Coerce(int), vol.Range(min=0, max=10080))
 MELDUNG_SCHEMA = vol.Schema(
@@ -108,6 +122,7 @@ MELDUNG_SCHEMA = vol.Schema(
         vol.Optional(CONF_LINK): cv.string,
         vol.Optional(CONF_ICON): ICON_FELD,
         vol.Optional(CONF_TON): cv.string,
+        vol.Optional(CONF_ANSAGE): cv.string,
         vol.Optional(CONF_RUHEZEIT): vol.In(RUHE_MODI),
         vol.Optional(CONF_ANWESENHEIT): vol.In(ANWESENHEITEN),
         vol.Optional(CONF_NACHHOLEN): cv.boolean,
@@ -137,6 +152,8 @@ OPTIONEN_SCHEMA = vol.Schema(
             vol.Coerce(int), vol.Range(min=10, max=500)
         ),
         vol.Optional(CONF_STANDARD_EMPFAENGER): vol.Any(None, [cv.string]),
+        vol.Optional(CONF_TTS_DIENST): vol.Any("", cv.entity_domain("tts")),
+        vol.Optional(CONF_TTS_STIMME): cv.string,
     }
 )
 
@@ -180,9 +197,10 @@ SICHERUNG_SCHEMA = vol.Schema(
             {
                 vol.Required(CONF_KUERZEL): cv.slug,
                 vol.Required(CONF_NAME): vol.All(cv.string, vol.Length(min=1)),
-                vol.Required(CONF_ART): vol.In([ART_BARK, ART_APP]),
+                vol.Required(CONF_ART): vol.In(ARTEN),
                 vol.Optional(CONF_USER): vol.Any(None, cv.slug),
                 vol.Optional(CONF_IM_BROWSER): cv.boolean,
+                **LAUT_FELDER,
                 vol.Optional(CONF_DIENST): cv.string,
                 vol.Optional(CONF_BARK_KEY): cv.string,
             }
@@ -303,6 +321,8 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
             CONF_PERSONEN,
             CONF_VERLAUF_MAX,
             CONF_STANDARD_EMPFAENGER,
+            CONF_TTS_DIENST,
+            CONF_TTS_STIMME,
         )
     }
     gespeichert = zentrale.meldungen
@@ -368,6 +388,8 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
                 "user": zentrale.user_von(sub),
                 "art": sub.data[CONF_ART],
                 "dienst": sub.data.get(CONF_DIENST),
+                "lautstaerke": sub.data.get(CONF_LAUTSTAERKE, 0),
+                "signalton": bool(sub.data.get(CONF_SIGNALTON)),
                 # Der ganze Key verlässt Home Assistant nicht.
                 "im_browser": bool(sub.data.get(CONF_IM_BROWSER)),
                 "key_ende": sub.data.get(CONF_BARK_KEY, "")[-4:],
@@ -389,6 +411,11 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
             for name in hass.services.async_services_for_domain("notify")
             if name.startswith("mobile_app_")
         ),
+        "lautsprecher": lautsprecher(hass),
+        "tts_dienste": [
+            {"entity_id": s.entity_id, "name": s.name}
+            for s in hass.states.async_all("tts")
+        ],
         "personen": [
             {"entity_id": state.entity_id, "name": state.name}
             for state in hass.states.async_all("person")
@@ -421,13 +448,19 @@ async def _empfaenger_speichern(
     if art == ART_BARK and not entry.data.get(CONF_BARK_URL):
         raise Abgelehnt("kein_bark_server")
     user = msg[CONF_USER] if CONF_USER in msg else sub and sub.data.get(CONF_USER)
+    if art == ART_LAUTSPRECHER:
+        user = None  # Ein Lautsprecher gehört zum Zuhause, nicht zu einer Person.
     if user is not None and user not in zentrale.user:
         raise Abgelehnt("unbekannt")
     if fehler := pruefe_empfaenger(
         hass, entry, art, name, wert, sub and sub.subentry_id, user
     ):
         raise Abgelehnt(next(iter(fehler.values())))
-    zusatz = {k: msg[k] for k in (CONF_IM_BROWSER,) if k in msg} | {CONF_USER: user}
+    zusatz = {
+        k: msg[k]
+        for k in (CONF_IM_BROWSER, CONF_LAUTSTAERKE, CONF_SIGNALTON)
+        if k in msg
+    } | {CONF_USER: user}
     if sub:
         hass.config_entries.async_update_subentry(
             entry, sub, title=name, data={**sub.data, feld: wert, **zusatz}
@@ -642,6 +675,12 @@ async def _bark_pruefen(
     return zentrale.bark
 
 
+async def _stimmen(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> list[dict[str, str]]:
+    return stimmen(hass, msg["dienst"])
+
+
 async def _karte(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str, Any]:
     """Alles für die Dashboard-Karte, ohne Einstellungen."""
     return {
@@ -710,7 +749,14 @@ async def _sichern(
     hass: HomeAssistant, zentrale: Zentrale, msg: dict
 ) -> dict[str, Any]:
     """Alle Einstellungen, Bark-Keys nur auf ausdrücklichen Wunsch."""
-    felder = [CONF_ART, CONF_USER, CONF_IM_BROWSER, CONF_DIENST]
+    felder = [
+        CONF_ART,
+        CONF_USER,
+        CONF_IM_BROWSER,
+        CONF_DIENST,
+        CONF_LAUTSTAERKE,
+        CONF_SIGNALTON,
+    ]
     if msg["mit_keys"]:
         felder.append(CONF_BARK_KEY)
     return {
@@ -817,11 +863,12 @@ def async_registrieren(hass: HomeAssistant) -> None:
             "empfaenger_speichern",
             {
                 vol.Optional(CONF_KUERZEL): text,
-                vol.Optional(CONF_ART, default=ART_BARK): vol.In([ART_BARK, ART_APP]),
+                vol.Optional(CONF_ART, default=ART_BARK): vol.In(ARTEN),
                 vol.Required(CONF_NAME): text,
                 vol.Optional("wert", default=""): text,
                 vol.Optional(CONF_IM_BROWSER): cv.boolean,
                 vol.Optional(CONF_USER): vol.Any(None, text),
+                **LAUT_FELDER,
             },
             _empfaenger_speichern,
         ),
@@ -882,6 +929,7 @@ def async_registrieren(hass: HomeAssistant) -> None:
         ),
         _befehl("regel_loeschen", {vol.Required("regel"): text}, _regel_loeschen),
         _befehl("bark_pruefen", {}, _bark_pruefen),
+        _befehl("stimmen", {vol.Required("dienst"): text}, _stimmen),
         _befehl(
             "karte",
             {
