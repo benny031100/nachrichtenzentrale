@@ -15,10 +15,10 @@ Jede Automation und jedes Skript mit der Aktion „Nachricht senden“ erscheint
 Sendet eine Automation verschiedene Nachrichten, gib ihnen in der Automation unter `meldung`
 eigene Namen, dann lassen sie sich einzeln einstellen.
 
-Leere Felder übernehmen, was die Automation mitgibt. Platzhalter wie `{geraet}` füllt die
-Automation über `werte`. `{titel}` und `{nachricht}` gibt es immer.
+Platzhalter wie `{geraet}` füllt die Automation über `werte`.
 
-Unter „Webadresse“ funktionieren auch App-Links, zum Beispiel `homeassistant://navigate/lovelace/0`.
+Dashboards öffnen sich direkt in der Home-Assistant-App. Fehlt sie auf einem Gerät, schalte das beim
+Empfänger um, dann öffnet sich der Browser.
 
 ## Icons
 

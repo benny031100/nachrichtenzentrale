@@ -1,5 +1,8 @@
 import base64
+import json
+from pathlib import Path
 import pytest
+import yaml
 from homeassistant import config_entries
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, device_registry as dr
@@ -92,7 +95,7 @@ async def test_einstellungen_pro_nachricht(hass, e, ws, automationen, aioclient_
         "empfaenger":["max_iphone"],"wichtigkeit":"time_sensitive","titel":"Akku von {geraet}","nachricht":"{nachricht}! {fehlt}","url":"/dash/{geraet}","icon":bild})
     assert e.runtime_data is z  # kein Neuladen
     n=len(hass.apps); await feuere(hass,"akku",name="Tor",leer=True)
-    assert posts(aioclient_mock)[-1]=={"device_key":"KEY1","title":"Akku von Tor","body":"Tor leer! {fehlt}","group":"Akku","level":"timeSensitive","url":"https://ha.example.com/dash/Tor","icon":f"https://ha.example.com/api/{D}/icon/{bild}"}
+    assert posts(aioclient_mock)[-1]=={"device_key":"KEY1","title":"Akku von Tor","body":"Tor leer! {fehlt}","group":"Akku","level":"timeSensitive","url":"homeassistant://navigate/dash/Tor","icon":f"https://ha.example.com/api/{D}/icon/{bild}"}
     assert len(hass.apps)==n
     # Die andere Nachricht derselben Automation ist nicht betroffen.
     await feuere(hass,"akku",name="Tor",leer=False)
@@ -116,7 +119,7 @@ async def test_verwaiste_einstellung(hass, ws, automationen):
 async def test_direkt(hass, e, aioclient_mock):
     r=await send(hass,nachricht="da",titel="T",url="/dash/x",wichtigkeit="time_sensitive",anruf=True,tag="t")
     assert r["status"]=="gesendet" and r["empfaenger"]==["Max iPhone","Max iPad"]
-    assert posts(aioclient_mock)[-1]=={"device_key":"KEY1","title":"T","body":"da","group":"Nachrichtenzentrale","level":"timeSensitive","url":"https://ha.example.com/dash/x","call":"1","id":"t"}
+    assert posts(aioclient_mock)[-1]=={"device_key":"KEY1","title":"T","body":"da","group":"Nachrichtenzentrale","level":"timeSensitive","url":"homeassistant://navigate/dash/x","call":"1","id":"t"}
     r=await send(hass,meldung="Nur Name"); assert (r["titel"],r["nachricht"])==("Nur Name","Nur Name")  # nie leer
     await send(hass,nachricht="x",wichtigkeit="critical")
     assert hass.apps[-1].data["data"]["push"]=={"interruption-level":"critical","sound":{"name":"default","critical":1,"volume":1.0}}
@@ -209,6 +212,25 @@ async def test_empfaenger_in_der_app(hass,e,ws,aioclient_mock):
     await ws("server","ungueltige_adresse",bark_url="bark.local")
     await ws("server",bark_url=""); await ws("empfaenger_speichern","kein_bark_server",name="Z",wert="K")
     await ws("server",bark_url=B+"/"); assert e.data["bark_url"]==B
+
+@pytest.mark.parametrize(("url","app","browser"),[
+    ("/dash/x?a=1","homeassistant://navigate/dash/x?a=1","https://ha.example.com/dash/x?a=1"),
+    ("https://ha.example.com/dash","homeassistant://navigate/dash","https://ha.example.com/dash"),
+    ("/local/bild.png","https://ha.example.com/local/bild.png","https://ha.example.com/local/bild.png"),
+    ("https://ha.example.com.fremd.de/x",)*3,
+    ("https://example.com/a","https://example.com/a","https://example.com/a")])
+async def test_links(hass,e,ws,aioclient_mock,url,app,browser):
+    await send(hass,nachricht="x",url=url); assert posts(aioclient_mock)[-1]["url"]==app
+    assert hass.apps[-1].data["data"]["url"]==url
+    await ws("empfaenger_speichern",kuerzel="max_iphone",name="Max iPhone",im_browser=True)
+    assert (await ws("stand"))["empfaenger"][0]["im_browser"]
+    await send(hass,nachricht="x",url=url); assert posts(aioclient_mock)[-1]["url"]==browser
+    await ws("empfaenger_speichern",kuerzel="max_iphone",name="Max"); assert (await ws("stand"))["empfaenger"][0]["im_browser"]  # bleibt
+
+def test_editor_zeigt_nur_name_und_platzhalter():
+    ordner=Path(__file__).parent.parent/"custom_components"/D
+    assert set(yaml.safe_load((ordner/"services.yaml").read_text("utf-8"))["senden"]["fields"])=={"meldung","werte"}
+    for sprache in ("de","en"): assert set(json.loads((ordner/f"translations/{sprache}.json").read_text("utf-8"))["services"]["senden"]["fields"])=={"meldung","werte"}
 
 async def test_icons(hass,e,ws,hass_client_no_auth):
     datei=await ws("icon_hochladen",name="../Böse Datei",daten=PNG)

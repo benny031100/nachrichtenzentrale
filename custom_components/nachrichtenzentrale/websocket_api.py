@@ -30,6 +30,7 @@ from .const import (
     CONF_DIENST,
     CONF_EMPFAENGER,
     CONF_ICON,
+    CONF_IM_BROWSER,
     CONF_KUERZEL,
     CONF_LINK,
     CONF_MELDUNGEN,
@@ -204,6 +205,7 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
                 "art": sub.data[CONF_ART],
                 "dienst": sub.data.get(CONF_DIENST),
                 # Der ganze Key verlässt Home Assistant nicht.
+                "im_browser": bool(sub.data.get(CONF_IM_BROWSER)),
                 "key_ende": sub.data.get(CONF_BARK_KEY, "")[-4:],
             }
             for kuerzel, sub in zentrale.empfaenger.items()
@@ -251,16 +253,19 @@ async def _empfaenger_speichern(
         raise Abgelehnt("kein_bark_server")
     if fehler := pruefe_empfaenger(hass, entry, art, name, wert, sub and sub.subentry_id):
         raise Abgelehnt(next(iter(fehler.values())))
+    zusatz = {k: msg[k] for k in (CONF_IM_BROWSER,) if k in msg}
     if sub:
         hass.config_entries.async_update_subentry(
-            entry, sub, title=name, data={**sub.data, feld: wert}
+            entry, sub, title=name, data={**sub.data, feld: wert, **zusatz}
         )
         return
     kuerzel = slugify(name)
     hass.config_entries.async_add_subentry(
         entry,
         ConfigSubentry(
-            data=MappingProxyType({CONF_KUERZEL: kuerzel, CONF_ART: art, feld: wert}),
+            data=MappingProxyType(
+                {CONF_KUERZEL: kuerzel, CONF_ART: art, feld: wert, **zusatz}
+            ),
             subentry_type=SUB_EMPFAENGER,
             title=name,
             unique_id=f"{SUB_EMPFAENGER}-{kuerzel}",
@@ -359,6 +364,7 @@ def async_registrieren(hass: HomeAssistant) -> None:
                 vol.Optional(CONF_ART, default=ART_BARK): vol.In([ART_BARK, ART_APP]),
                 vol.Required(CONF_NAME): text,
                 vol.Optional("wert", default=""): text,
+                vol.Optional(CONF_IM_BROWSER): cv.boolean,
             },
             _empfaenger_speichern,
         ),

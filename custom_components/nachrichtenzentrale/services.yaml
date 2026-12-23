@@ -1,44 +1,15 @@
+# Nur Name und Platzhalter, alles andere wird in der App eingestellt. Weitere Felder nimmt
+# die Aktion für bestehende Automationen weiterhin an, siehe SENDEN_SCHEMA.
 senden:
   fields:
     meldung:
       example: akku_schwach
       selector:
         text:
-    titel:
-      selector:
-        text:
-    nachricht:
-      selector:
-        text:
-          multiline: true
     werte:
       example: '{"geraet": "Fernbedienung"}'
       selector:
         object:
-    url:
-      selector:
-        text:
-    wichtigkeit:
-      selector:
-        select:
-          translation_key: wichtigkeit
-          options:
-            - passive
-            - active
-            - time_sensitive
-            - critical
-    ton:
-      advanced: true
-      selector:
-        text:
-    anruf:
-      advanced: true
-      selector:
-        boolean:
-    tag:
-      advanced: true
-      selector:
-        text:
 verlauf:
   fields:
     anzahl:

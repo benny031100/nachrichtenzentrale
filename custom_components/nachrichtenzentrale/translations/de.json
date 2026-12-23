@@ -112,16 +112,6 @@
       }
     }
   },
-  "selector": {
-    "wichtigkeit": {
-      "options": {
-        "passive": "Leise, ohne Ton",
-        "active": "Normal",
-        "time_sensitive": "Wichtig, auch im Fokus-Modus",
-        "critical": "Notfall, laut auch bei Stummschaltung"
-      }
-    }
-  },
   "entity": {
     "button": {
       "test": {
@@ -142,43 +132,15 @@
   "services": {
     "senden": {
       "name": "Nachricht senden",
-      "description": "Schickt eine Nachricht. Empfänger, Priorität, Icon, Text und Link stellst du in der App Nachrichtenzentrale ein.",
+      "description": "Schickt eine Nachricht. Geräte, Priorität, Icon, Text und Link stellst du in der App Nachrichtenzentrale ein.",
       "fields": {
         "meldung": {
           "name": "Name der Nachricht",
           "description": "Nur nötig, wenn eine Automation mehrere verschiedene Nachrichten sendet. Fester Name, keine Vorlage."
         },
-        "nachricht": {
-          "name": "Nachricht",
-          "description": "Gilt, solange in der App kein eigener Text steht."
-        },
-        "titel": {
-          "name": "Titel",
-          "description": "Gilt, solange in der App kein eigener Titel steht."
-        },
-        "url": {
-          "name": "Link beim Antippen",
-          "description": "Webadresse oder Dashboard-Pfad wie /lovelace/0."
-        },
-        "wichtigkeit": {
-          "name": "Wichtigkeit",
-          "description": "Gilt, solange in der App keine Priorität gewählt ist."
-        },
-        "ton": {
-          "name": "Bark-Ton",
-          "description": "Name eines Tons aus der Bark-App."
-        },
-        "anruf": {
-          "name": "Wie ein Anruf klingeln",
-          "description": "30 Sekunden klingeln, nur mit Bark."
-        },
-        "tag": {
-          "name": "Kennung",
-          "description": "Eine neue Nachricht mit gleicher Kennung ersetzt die alte."
-        },
         "werte": {
           "name": "Werte für Platzhalter",
-          "description": "Werte, die du in der App als Platzhalter im Text verwenden kannst."
+          "description": "Angaben, die nur die Automation kennt, z. B. geraet: Fernbedienung. In der App fügst du sie als Platzhalter in den Text ein."
         }
       }
     },

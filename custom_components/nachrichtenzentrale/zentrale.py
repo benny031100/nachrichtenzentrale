@@ -30,6 +30,7 @@ from .const import (
     CONF_DIENST,
     CONF_EMPFAENGER,
     CONF_ICON,
+    CONF_IM_BROWSER,
     CONF_KUERZEL,
     CONF_LINK,
     CONF_MELDUNGEN,
@@ -63,6 +64,8 @@ _LOGGER = logging.getLogger(__name__)
 VERSUCHE = 3
 PAUSE = 2
 ZEITLIMIT = 10
+APP_LINK = "homeassistant://navigate"
+KEINE_SEITE = ("/api/", "/local/", "/hacsfiles/")
 PLATZHALTER = re.compile(r"\{(\w+)\}")
 
 BARK_LEVEL = {TIME_SENSITIVE: "timeSensitive"}
@@ -359,7 +362,7 @@ class Zentrale:
         """An einen Empfänger zustellen, liefert den Fehlertext oder None."""
         try:
             if ziel.data[CONF_ART] == ART_BARK:
-                await self._async_bark(nachricht, ziel.data[CONF_BARK_KEY])
+                await self._async_bark(nachricht, ziel)
             else:
                 await self._async_app(nachricht, ziel.data[CONF_DIENST])
         except VersandFehler as err:
@@ -369,18 +372,20 @@ class Zentrale:
             return type(err).__name__
         return None
 
-    async def _async_bark(self, nachricht: Nachricht, key: str) -> None:
+    async def _async_bark(self, nachricht: Nachricht, ziel: ConfigSubentry) -> None:
         if not (basis := self.entry.data.get(CONF_BARK_URL)):
             raise VersandFehler("Kein Bark-Server eingetragen")
         daten: dict[str, Any] = {
-            "device_key": key,
+            "device_key": ziel.data[CONF_BARK_KEY],
             "title": nachricht.titel,
             "body": nachricht.text,
             "group": nachricht.gruppe,
             "level": BARK_LEVEL.get(nachricht.stufe, nachricht.stufe),
         }
         if nachricht.url:
-            daten["url"] = self._absolute_url(nachricht.url)
+            daten["url"] = self._link(
+                nachricht.url, bool(ziel.data.get(CONF_IM_BROWSER))
+            )
         if nachricht.ton:
             daten["sound"] = nachricht.ton
         if nachricht.anruf:
@@ -412,12 +417,16 @@ class Zentrale:
                 grund = f"Bark-Server nicht erreichbar ({type(err).__name__})"
         raise VersandFehler(grund)
 
-    def _absolute_url(self, url: str) -> str:
-        """Dashboard-Pfade für Bark zur vollen Adresse ergänzen."""
-        if not url.startswith("/"):
-            return url
+    def _link(self, url: str, im_browser: bool) -> str:
+        """Link für Bark: Seiten von Home Assistant öffnen dessen App."""
         basis = self.basis()
-        return f"{basis}{url}" if basis else url
+        # Auch die volle Adresse der eigenen Instanz führt in die App.
+        pfad = url.removeprefix(basis) if basis else url
+        if not pfad.startswith("/"):
+            return url
+        if im_browser or pfad.startswith(KEINE_SEITE):
+            return f"{basis}{pfad}" if basis else url
+        return f"{APP_LINK}{pfad}"
 
     def basis(self) -> str | None:
         """Adresse von Home Assistant, möglichst von unterwegs erreichbar."""

@@ -73,10 +73,10 @@ input:not([type=checkbox], [type=radio], [type=file]), select, textarea {
 textarea { min-height: 84px; resize: vertical; }
 .wahl { display: flex; flex-wrap: wrap; gap: 8px; }
 .wahl label {
-  display: flex; align-items: center; min-height: 44px; padding: 6px 14px; cursor: pointer;
+  position: relative; display: flex; align-items: center; min-height: 44px; padding: 6px 14px; cursor: pointer;
   border: 1px solid var(--rand); border-radius: 9px; background: var(--flaeche);
 }
-.wahl input { position: absolute; opacity: 0; pointer-events: none; }
+.wahl input { position: absolute; inset: 0; margin: 0; opacity: 0; pointer-events: none; }
 .wahl label:has(:checked) { background: var(--akzent-zart); border-color: var(--akzent); color: var(--akzent); font-weight: 600; }
 .wahl label:has(:focus-visible) { outline: 3px solid var(--akzent); outline-offset: 2px; }
 .haken { display: flex; gap: 10px; align-items: center; min-height: 44px; margin-bottom: 8px; cursor: pointer; }
@@ -91,15 +91,15 @@ textarea { min-height: 84px; resize: vertical; }
 .sammlung figcaption { font-size: .8125rem; overflow-wrap: anywhere; text-align: center; }
 dialog {
   border: 0; padding: 0; width: min(640px, 100%); max-height: min(92dvh, 960px); border-radius: 16px;
-  background: var(--flaeche); color: var(--text); overflow: hidden;
+  background: var(--flaeche); color: var(--text); overflow: clip;
 }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog form { display: flex; flex-direction: column; max-height: inherit; }
 dialog .oben, dialog .unten { padding: 14px 20px; display: flex; gap: 8px; align-items: center; }
 dialog .oben { border-bottom: 1px solid var(--rand); justify-content: space-between; }
 dialog .unten { border-top: 1px solid var(--rand); flex-wrap: wrap; }
-dialog .unten .wichtig { margin-left: auto; }
-dialog .rollen { overflow-y: auto; padding: 20px; min-height: 0; }
+dialog .unten .ende { display: flex; gap: 8px; margin-left: auto; }
+dialog .rollen { position: relative; overflow-y: auto; padding: 20px; min-height: 0; }
 .vorschau {
   display: flex; gap: 12px; padding: 14px; margin-bottom: 20px; border-radius: 16px;
   background: var(--feld); border: 1px solid var(--rand);

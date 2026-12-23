@@ -217,7 +217,7 @@ function leereGeraete() {
 function anleitung() {
   return karte("Noch keine Automation gefunden", null, el("div", { className: "innen" },
     el("p", {}, "Hier erscheint jede Automation, die die Aktion „Nachrichtenzentrale: Nachricht senden“ benutzt. So sieht sie aus:"),
-    el("pre", {}, "action: nachrichtenzentrale.senden\ndata:\n  meldung: akku_schwach\n  titel: Akku schwach\n  nachricht: \"{{ geraet }} ist fast leer\"\n  werte:\n    geraet: \"{{ geraet }}\""),
+    el("pre", {}, "action: nachrichtenzentrale.senden\ndata:\n  meldung: akku_schwach\n  werte:\n    geraet: \"{{ geraet }}\""),
     el("p", { className: "leise klein" }, "„meldung“ brauchst du nur, wenn eine Automation verschiedene Nachrichten sendet. „werte“ kannst du hier als Platzhalter im Text verwenden."),
     el("button", { onclick: lade }, "Neu laden")));
 }
@@ -279,7 +279,9 @@ function oeffne(titel, inhalt, knoepfe, absenden) {
       el("button", { type: "button", onclick: () => dialog.close() }, "Schließen")),
     rollen,
     el("div", { className: "unten" }, ...knoepfe.filter(Boolean),
-      el("button", { className: "wichtig", type: "submit" }, "Speichern")));
+      el("span", { className: "ende" },
+        el("button", { type: "button", onclick: () => dialog.close() }, "Abbrechen"),
+        el("button", { className: "wichtig", type: "submit" }, "Speichern"))));
   dialog.setAttribute("aria-labelledby", "dialogtitel");
   dialog.replaceChildren(formular);
   if (!dialog.open) dialog.showModal();
@@ -289,7 +291,11 @@ function nachrichtDialog(m) {
   const e = structuredClone(m.einstellungen);
   const aus = m.aufrufe[0] ?? {};
   const mehrere = m.aufrufe.length > 1;
-  const werte = [...new Set(["titel", "nachricht", ...m.aufrufe.flatMap((a) => a.werte)])];
+  // Titel und Text kommen nur noch bei älteren Automationen von dort.
+  const werte = [...new Set([
+    ...["titel", "nachricht"].filter((f) => m.aufrufe.some((a) => a[f])),
+    ...m.aufrufe.flatMap((a) => a.werte),
+  ])];
   const name = m.meldung ? `${m.name}: ${m.meldung}` : m.name;
 
   const vorschau = el("div", { className: "vorschau", "aria-label": "Vorschau" });
@@ -308,7 +314,7 @@ function nachrichtDialog(m) {
   function zeichne() {
     const vonAutomation = (text) => istVorlage(text) ? "Wird von der Automation ausgefüllt" : text;
     const titel = titelFeld.value ? fuelle(titelFeld.value) : vonAutomation(aus.titel || m.name);
-    const text = textFeld.value ? fuelle(textFeld.value) : vonAutomation(aus.nachricht || "");
+    const text = textFeld.value ? fuelle(textFeld.value) : vonAutomation(aus.nachricht || (titelFeld.value ? "" : "Noch kein Text"));
     vorschau.replaceChildren(bild(e.icon, name), el("div", {}, el("strong", {}, titel), text));
   }
 
@@ -329,10 +335,11 @@ function nachrichtDialog(m) {
   // Priorität
   const prioText = el("span", { className: "leise klein" });
   const vorgabe = aus.wichtigkeit in PRIO ? PRIO[aus.wichtigkeit] : aus.wichtigkeit ? "wechselt" : "Normal";
+  if (!aus.wichtigkeit) e.wichtigkeit ??= "active";
   const setzePrio = () => {
     prioText.textContent = PRIO_ERKLAERUNG[e.wichtigkeit] ?? "Es gilt, was in der Automation steht.";
   };
-  const prio = auswahl("prio", [["", `Aus Automation (${vorgabe})`], ...Object.entries(PRIO)], e.wichtigkeit ?? "",
+  const prio = auswahl("prio", [...(aus.wichtigkeit ? [["", `Aus Automation (${vorgabe})`]] : []), ...Object.entries(PRIO)], e.wichtigkeit ?? "",
     (ev) => { e.wichtigkeit = ev.target.value || null; setzePrio(); });
   setzePrio();
 
@@ -374,8 +381,9 @@ function nachrichtDialog(m) {
       !stand.icon_adresse && el("span", { className: "leise klein" }, "Home Assistant kennt seine eigene Adresse nicht, deshalb kommen Icons nicht an. Trag sie unter Einstellungen > System > Netzwerk ein.")),
     feld("Titel", "f-titel", titelFeld),
     feld("Text", "f-text", textFeld,
-      el("span", { className: "leise klein" }, "Leere Felder übernehmen den Text der Automation. Platzhalter einfügen:"),
-      el("div", { className: "reihe" }, werte.map((wort) => el("button", {
+      (aus.titel || aus.nachricht) && el("span", { className: "leise klein" }, "Leere Felder übernehmen den Text der Automation."),
+      werte.length > 0 && el("span", { className: "leise klein" }, "Platzhalter einfügen:"),
+      werte.length > 0 && el("div", { className: "reihe" }, werte.map((wort) => el("button", {
         type: "button",
         onclick: () => {
           zuletzt.setRangeText(`{${wort}}`, zuletzt.selectionStart, zuletzt.selectionEnd, "end");
@@ -569,11 +577,15 @@ function empfaengerDialog(alt) {
   const barkFeld = feld("Bark-Key", "e-key", key, el("span", { className: "leise klein" }, "Steht in der Bark-App in der Adresse hinter dem Servernamen."),
     !stand.bark_url && el("span", { className: "leise klein" }, FEHLER.kein_bark_server));
   const appFeld = feld("Gerät", "e-dienst", stand.dienste.length ? dienst : el("span", { className: "leise" }, "Kein Gerät mit der Home-Assistant-App gefunden."));
-  const zeichne = () => { barkFeld.hidden = art !== "bark"; appFeld.hidden = art !== "app"; };
+  const inApp = el("input", { type: "checkbox", checked: !alt?.im_browser });
+  const linkFeld = el("div", { className: "feld" },
+    el("label", { className: "haken" }, inApp, "Dashboards in der Home-Assistant-App öffnen"),
+    el("span", { className: "leise klein" }, "Nur ausschalten, wenn die Home-Assistant-App auf diesem Gerät fehlt. Dann öffnet sich der Browser."));
+  const zeichne = () => { barkFeld.hidden = linkFeld.hidden = art !== "bark"; appFeld.hidden = art !== "app"; };
   zeichne();
   oeffne(alt ? alt.name : "Gerät hinzufügen", el("div", {},
     !alt && feld("Zustellung über", null, auswahl("art", [["bark", "Bark"], ["app", "Home-Assistant-App"]], art, (ev) => { art = ev.target.value; zeichne(); })),
-    feld("Name", "e-name", name), barkFeld, appFeld,
+    feld("Name", "e-name", name), barkFeld, linkFeld, appFeld,
   ), [
     alt && el("button", {
       type: "button", className: "weg",
@@ -585,7 +597,7 @@ function empfaengerDialog(alt) {
       }),
     }, "Löschen"),
   ], () => rufe("empfaenger_speichern", {
-    ...(alt && { kuerzel: alt.kuerzel }), art, name: name.value, wert: art === "bark" ? key.value : dienst.value,
+    ...(alt && { kuerzel: alt.kuerzel }), art, name: name.value, wert: art === "bark" ? key.value : dienst.value, im_browser: !inApp.checked,
   }));
 }
 

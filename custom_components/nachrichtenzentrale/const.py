@@ -24,6 +24,7 @@ CONF_MELDUNGEN = "meldungen"
 CONF_ART = "art"
 CONF_BARK_KEY = "bark_key"
 CONF_DIENST = "dienst"
+CONF_IM_BROWSER = "im_browser"  # Dashboards im Browser statt in der App öffnen
 CONF_KUERZEL = "kuerzel"
 ART_BARK = "bark"
 ART_APP = "app"

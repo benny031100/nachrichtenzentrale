@@ -34,24 +34,24 @@ Ohne App geht das auch unter Einstellungen > Geräte & Dienste > Nachrichtenzent
 action: nachrichtenzentrale.senden
 data:
   meldung: zugestellt
-  titel: Zugestellt
-  nachricht: "{{ name }} ist da."
   werte:
     absender: "{{ name }}"
 ```
 
-Danach erscheint die Automation in der App. Alle Felder sind optional:
+Danach erscheint die Automation in der App, dort stellst du alles Weitere ein. Beide Felder sind optional:
 
 - `meldung`: fester Name. Nur nötig, wenn eine Automation verschiedene Nachrichten sendet.
-- `titel`, `nachricht`, `url`, `wichtigkeit` (passive, active, time_sensitive, critical), `ton`:
-  gelten, solange in der App nichts anderes eingestellt ist.
 - `werte`: Platzhalter für den Text in der App, hier `{absender}`.
-- `anruf`, `tag`: wie ein Anruf klingeln, ältere Nachricht mit gleicher Kennung ersetzen.
+
+In YAML nimmt die Aktion zusätzlich `titel`, `nachricht`, `url`, `wichtigkeit` (passive, active,
+time_sensitive, critical) und `ton` an. Sie gelten, solange in der App nichts anderes eingestellt ist.
+`anruf` klingelt wie ein Anruf, `tag` ersetzt eine ältere Nachricht mit gleicher Kennung.
 
 ## Regeln
 
 - Einstellungen in der App gehen vor. Leere Felder übernehmen, was die Automation mitgibt.
 - Nachrichten ohne eigene Geräteauswahl gehen an die Standardgeräte, anfangs an alle.
+- Dashboards öffnen sich in der Home-Assistant-App, pro Bark-Gerät auf den Browser umstellbar.
 - "Notfall" ignoriert die Ruhezeit, aber nicht "nur wenn jemand zuhause ist".
 - Personen ohne bekannten Standort zählen bei "zuhause" nicht mit.
   Hat keine Person einen bekannten Standort, wird gesendet.

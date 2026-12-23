@@ -112,16 +112,6 @@
       }
     }
   },
-  "selector": {
-    "wichtigkeit": {
-      "options": {
-        "passive": "Silent",
-        "active": "Normal",
-        "time_sensitive": "Time sensitive, breaks through Focus",
-        "critical": "Critical, loud even when muted"
-      }
-    }
-  },
   "entity": {
     "button": {
       "test": {
@@ -142,43 +132,15 @@
   "services": {
     "senden": {
       "name": "Send message",
-      "description": "Sends a message. Recipients, priority, icon, text and link are set in the Nachrichtenzentrale app.",
+      "description": "Sends a message. Devices, priority, icon, text and link are set in the Nachrichtenzentrale app.",
       "fields": {
         "meldung": {
           "name": "Message name",
           "description": "Only needed if one automation sends several different messages. A fixed name, not a template."
         },
-        "nachricht": {
-          "name": "Message",
-          "description": "Used unless a text is set in the app."
-        },
-        "titel": {
-          "name": "Title",
-          "description": "Used unless a title is set in the app."
-        },
-        "url": {
-          "name": "Link when tapped",
-          "description": "Web address or dashboard path such as /lovelace/0."
-        },
-        "wichtigkeit": {
-          "name": "Importance",
-          "description": "Used unless a priority is set in the app."
-        },
-        "ton": {
-          "name": "Bark sound",
-          "description": "Name of a sound from the Bark app."
-        },
-        "anruf": {
-          "name": "Ring like a call",
-          "description": "Rings for 30 seconds, Bark only."
-        },
-        "tag": {
-          "name": "Tag",
-          "description": "A new message with the same tag replaces the old one."
-        },
         "werte": {
           "name": "Placeholder values",
-          "description": "Values you can use as placeholders in the text in the app."
+          "description": "Details only the automation knows, e.g. geraet: Remote. Insert them into the text as placeholders in the app."
         }
       }
     },

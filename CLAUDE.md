@@ -26,7 +26,8 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 - Einstellungen pro Nachricht stehen in den Optionen (`meldungen`) unter `automation:<id>/<meldung>`
   und lösen kein Neuladen aus. Dieser Schlüssel darf sich nicht ändern.
 - Einstellungen der App gehen vor, leere Felder übernehmen den Wert der Automation.
-- Aufrufe mit dem alten Feld `kategorie` müssen weiter funktionieren.
+- Der Automations-Editor zeigt nur `meldung` und `werte`. Die übrigen Felder und das alte Feld
+  `kategorie` müssen in bestehenden Automationen weiter funktionieren.
 - Bark-Keys verlassen Home Assistant nicht, die App bekommt nur die letzten vier Zeichen.
 - Ein fehlerhafter Empfänger darf die Zustellung an die anderen nicht verhindern.
 - Ändert sich das Format gespeicherter Daten, `VERSION` im Config-Flow erhöhen und
