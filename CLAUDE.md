@@ -18,6 +18,7 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 - `www/karte.js`: Dashboard-Karte, lädt die Integration selbst
 - `translations/de.json` und `en.json`: immer beide pflegen
 - `app/`: Home-Assistant-App; `server.py` reicht Befehle weiter, `www/` ist die Oberfläche ohne Build-Schritt
+  (`www/jsqr/` ist fremder Code zum Lesen von QR-Codes, unverändert lassen)
 - `repository.yaml`: macht das Repo zum App-Repository. Keine weitere Datei `config.yaml` anlegen,
   Home Assistant hält sie sonst für eine App.
 - `tests/`: Tests gegen eine Test-Instanz von Home Assistant

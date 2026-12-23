@@ -62,7 +62,7 @@ async def test_einrichten_und_befehle(hass, app, monkeypatch):
 async def test_zugriff(app, aiohttp_client):
     seite = await app.get("/")
     assert seite.status == 200 and "Nachrichtenzentrale" in await seite.text()
-    for datei in ("app.js", "style.css", "icon.png"):
+    for datei in ("app.js", "style.css", "icon.png", "jsqr/jsQR.js"):
         assert (await app.get(f"/www/{datei}")).status == 200
     # Nur freigegebene Befehle, nur JSON
     assert (await app.post("/befehl", json={"type": "config/auth/list"})).status == 403

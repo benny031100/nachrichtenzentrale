@@ -1,4 +1,4 @@
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 const REITER = {
   nachrichten: "Nachrichten",
   schreiben: "Schreiben",
@@ -1034,6 +1034,133 @@ function userDialog(alt) {
   ], () => rufe("user_speichern", { ...(alt && { kuerzel: alt.kuerzel }), name: name.value, person: person.value, ersatz: ersatz.value }));
 }
 
+/** Bark-Key aus einem QR-Code, einer ganzen Adresse oder dem Key selbst lesen. */
+function leseBark(text) {
+  const roh = text.trim();
+  if (/^[A-Za-z0-9_-]+$/.test(roh)) return { key: roh, server: null };
+  let url;
+  try { url = new URL(roh); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  // Hinter dem Key kann in kopierten Beispielen noch Text stehen, davor ein Unterordner.
+  const teile = url.pathname.split("/").filter(Boolean);
+  const key = teile.find((t) => /^[A-Za-z0-9]{16,}$/.test(t)) ?? teile.at(-1);
+  return key && /^[A-Za-z0-9_-]+$/.test(key) ? { key, server: url.host } : null;
+}
+
+const gleicherServer = (host) => { try { return new URL(stand.bark_url).host === host; } catch { return true; } };
+
+let qrLeser;
+/** Der QR-Leser ist groß und wird erst geladen, wenn man ihn braucht. */
+const ladeQr = () => qrLeser ??= new Promise((fertig, fehler) => {
+  document.head.append(el("script", {
+    src: "www/jsqr/jsQR.js", onload: () => fertig(globalThis.jsQR),
+    onerror: () => { qrLeser = undefined; fehler(new Error("Der QR-Leser konnte nicht geladen werden.")); },
+  }));
+});
+
+/** QR-Code mit der Kamera dieses Geräts lesen, ersatzweise aus einem Foto. */
+function scanFeld(gefunden) {
+  const video = el("video", { muted: true, playsInline: true, "aria-label": "Kamerabild" });
+  const text = el("p", { className: "leise klein", role: "status" });
+  const flaeche = el("canvas");
+  let strom;
+  let lauf = 0;
+
+  async function lies(quelle, breite, hoehe) {
+    const jsQR = await ladeQr();
+    const faktor = Math.min(1, 900 / Math.max(breite, hoehe));
+    flaeche.width = Math.round(breite * faktor);
+    flaeche.height = Math.round(hoehe * faktor);
+    const stift = flaeche.getContext("2d", { willReadFrequently: true });
+    stift.drawImage(quelle, 0, 0, flaeche.width, flaeche.height);
+    const punkte = stift.getImageData(0, 0, flaeche.width, flaeche.height);
+    return jsQR(punkte.data, punkte.width, punkte.height)?.data ?? null;
+  }
+  function stoppe() {
+    lauf++;
+    strom?.getTracks().forEach((spur) => spur.stop());
+    strom = undefined;
+    video.srcObject = null;
+    video.hidden = true;
+  }
+  function schliesse() { stoppe(); bereich.hidden = true; knopf.hidden = false; }
+  function pruefe(code) {
+    if (code === null) return false;
+    if (gefunden(code)) { schliesse(); knopf.focus(); return true; }
+    text.textContent = "Das ist kein QR-Code aus der Bark-App.";
+    return false;
+  }
+  async function starte() {
+    knopf.hidden = true;
+    bereich.hidden = false;
+    video.hidden = true;
+    text.textContent = "Kamera wird geöffnet …";
+    const meiner = ++lauf;
+    try {
+      // Ohne HTTPS gibt der Browser die Kamera nicht frei.
+      if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("", "NotSupportedError");
+      const neu = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      if (meiner !== lauf) { neu.getTracks().forEach((spur) => spur.stop()); return; }
+      strom = neu;
+      video.srcObject = strom;
+      video.hidden = false;
+      await video.play();
+      text.textContent = "Halte die Kamera auf den QR-Code in der Bark-App.";
+    } catch (err) {
+      if (meiner !== lauf) return;
+      stoppe();
+      text.textContent = {
+        NotAllowedError: "Die Kamera ist nicht freigegeben. Erlaube sie oder nimm ein Foto des QR-Codes.",
+        NotFoundError: "Dieses Gerät hat keine Kamera. Nimm ein Foto oder Bildschirmfoto des QR-Codes.",
+        NotSupportedError: "Die Kamera geht nur über HTTPS. Nimm ein Foto oder Bildschirmfoto des QR-Codes.",
+      }[err.name] ?? "Die Kamera lässt sich nicht öffnen. Nimm ein Foto des QR-Codes.";
+      return;
+    }
+    while (meiner === lauf) {
+      try {
+        if (video.videoWidth && pruefe(await lies(video, video.videoWidth, video.videoHeight))) return;
+      } catch (err) { text.textContent = err.message; stoppe(); return; }
+      await new Promise((weiter) => setTimeout(weiter, 200));
+    }
+  }
+  const foto = el("input", {
+    type: "file", accept: "image/*", hidden: true,
+    onchange: () => mache(fotoKnopf, async () => {
+      const datei = foto.files[0];
+      foto.value = "";
+      if (!datei) return;
+      stoppe();
+      const adresse = URL.createObjectURL(datei);
+      try {
+        const aufnahme = new Image();
+        aufnahme.src = adresse;
+        await aufnahme.decode();
+        const code = await lies(aufnahme, aufnahme.naturalWidth, aufnahme.naturalHeight);
+        if (code === null) text.textContent = "Auf dem Bild ist kein QR-Code zu erkennen.";
+        else pruefe(code);
+      } catch (err) {
+        text.textContent = err.name === "EncodingError" ? FEHLER.kein_bild : err.message;
+      } finally { URL.revokeObjectURL(adresse); }
+    }),
+  });
+  const fotoKnopf = el("button", { type: "button", onclick: () => foto.click() }, "Bild auswählen");
+  const knopf = el("button", { type: "button", onclick: starte }, "QR-Code scannen");
+  const bereich = el("div", { className: "scan", hidden: true }, video, text,
+    el("div", { className: "reihe" }, fotoKnopf, el("button", { type: "button", onclick: schliesse }, "Scannen beenden")), foto);
+  // Die Kamera darf nie unbemerkt weiterlaufen. Das close-Ereignis käme dafür zu spät.
+  const verdeckt = () => { if (document.hidden && strom) schliesse(); };
+  document.addEventListener("visibilitychange", verdeckt);
+  const waechter = new MutationObserver(() => {
+    if (dialog.open) return;
+    stoppe();
+    waechter.disconnect();
+    document.removeEventListener("visibilitychange", verdeckt);
+  });
+  // Erst nach dem Öffnen des Fensters beobachten.
+  setTimeout(() => waechter.observe(dialog, { attributeFilter: ["open"] }));
+  return { knoten: el("div", {}, knopf, bereich), schliesse };
+}
+
 function geraetDialog(alt, fuerUser = null) {
   let art = alt?.art ?? (stand.bark_url || !stand.dienste.length ? "bark" : "app");
   const user = auswahlFeld("e-user", { "": "Ohne User", ...Object.fromEntries(stand.user.map((u) => [u.kuerzel, u.name])) }, alt ? alt.user ?? "" : fuerUser ?? "");
@@ -1041,8 +1168,22 @@ function geraetDialog(alt, fuerUser = null) {
   const key = el("input", { id: "e-key", autocomplete: "off", spellcheck: false, placeholder: alt ? `Unverändert (endet auf ${alt.key_ende})` : "" });
   const dienst = auswahlFeld("e-dienst", Object.fromEntries(stand.dienste.map((d) => [d, appName(d)])), alt?.dienst);
   const inApp = el("input", { type: "checkbox", checked: !alt?.im_browser });
+  const meldung = el("span", { className: "leise klein", role: "status" });
+  const uebernimm = (text) => {
+    const gelesen = leseBark(text);
+    if (!gelesen) return false;
+    key.value = gelesen.key;
+    const anderer = gelesen.server && !gleicherServer(gelesen.server);
+    meldung.textContent = anderer
+      ? `Übernommen. Achtung: Dieser Key gehört zu ${gelesen.server}, eingetragen ist ${new URL(stand.bark_url).host}. Führen beide zum selben Server, ist das in Ordnung.`
+      : gelesen.server ? "Key übernommen." : "";
+    return true;
+  };
+  key.addEventListener("change", () => uebernimm(key.value));
+  const scan = scanFeld(uebernimm);
   const barkFeld = el("div", {},
-    feld("Bark-Key", "e-key", key, el("span", { className: "leise klein" }, "Steht in der Bark-App in der Adresse hinter dem Servernamen."),
+    feld("Bark-Key", "e-key", key, scan.knoten, meldung,
+      el("span", { className: "leise klein" }, "In der Bark-App: beim ersten Beispiel das Kopieren-Symbol öffnen und „Show QR Code“ wählen. Oder die Adresse kopieren und hier ganz einfügen."),
       !stand.bark_url && el("span", { className: "leise klein" }, FEHLER.kein_bark_server)),
     el("div", { className: "feld" },
       el("label", { className: "haken" }, inApp, "Dashboards in der Home-Assistant-App öffnen"),
@@ -1052,7 +1193,7 @@ function geraetDialog(alt, fuerUser = null) {
   zeichne();
   oeffne(alt ? alt.anzeige : "Gerät hinzufügen", el("div", {},
     feld("User", "e-user", user),
-    !alt && feld("Zustellung über", null, auswahl("art", [["bark", "Bark"], ["app", "Home-Assistant-App"]], art, (ev) => { art = ev.target.value; zeichne(); })),
+    !alt && feld("Zustellung über", null, auswahl("art", [["bark", "Bark"], ["app", "Home-Assistant-App"]], art, (ev) => { art = ev.target.value; scan.schliesse(); zeichne(); })),
     feld("Name", "e-name", name), barkFeld, appFeld,
   ), [
     alt && el("button", {
@@ -1066,7 +1207,7 @@ function geraetDialog(alt, fuerUser = null) {
     }, "Löschen"),
   ], () => rufe("empfaenger_speichern", {
     ...(alt && { kuerzel: alt.kuerzel }), art, name: name.value, user: user.value || null,
-    wert: art === "bark" ? key.value : dienst.value, im_browser: !inApp.checked,
+    wert: art === "bark" ? leseBark(key.value)?.key ?? key.value : dienst.value, im_browser: !inApp.checked,
   }));
 }
 

@@ -9,6 +9,15 @@ in der App stellst du sie ein. Nachrichten kommen auch an, wenn die App gerade n
 2. App starten und in der Seitenleiste „Nachrichten“ öffnen.
 3. Adresse des Bark-Servers eintragen, dann unter „User“ die User anlegen und ihre Geräte hinzufügen.
 
+## Geräte per QR-Code hinzufügen
+
+In der Bark-App beim ersten Beispiel das Kopieren-Symbol öffnen und „Show QR Code“ wählen. In der
+Nachrichtenzentrale beim Gerät auf „QR-Code scannen“ tippen, dann öffnet sich die Kamera des Geräts, auf
+dem du gerade bist. Das geht nur, wenn Home Assistant über HTTPS geöffnet ist, sonst wähl ein Foto des Codes
+aus. Du kannst auch die ganze Adresse aus der Bark-App einfügen.
+
+Der QR-Leser ist [jsQR](https://github.com/cozmo/jsQR) (Apache-Lizenz 2.0).
+
 ## Eigene Regeln
 
 Unter „Nachrichten“ legst du mit „Neue Regel“ eine Nachricht ohne Automation an: Entität suchen,
