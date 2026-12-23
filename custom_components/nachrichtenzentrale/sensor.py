@@ -51,5 +51,8 @@ class LetzteNachricht(ZentraleEntity, SensorEntity):
             "name": letzte.get("name"),
             "titel": letzte.get("titel"),
             "status": letzte.get("status"),
-            "verlauf": verlauf[:20],
+            "verlauf": [
+                {k: v for k, v in eintrag.items() if k != "erneut"}
+                for eintrag in verlauf[:20]
+            ],
         }

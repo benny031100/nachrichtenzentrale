@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 from collections.abc import Awaitable, Callable
@@ -12,43 +13,60 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigSubentry
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.loader import async_get_integration
-from homeassistant.util import slugify
 
-from .config_flow import pruefe_bark, pruefe_empfaenger
+from .config_flow import neues_kuerzel, pruefe_bark, pruefe_empfaenger
 from .const import (
+    ACTIVE,
+    ANWESEND_EGAL,
+    ANWESENHEITEN,
     ART_APP,
     ART_BARK,
+    CONF_ANWESENHEIT,
     CONF_ART,
     CONF_BARK_KEY,
     CONF_BARK_URL,
     CONF_DIENST,
     CONF_EMPFAENGER,
+    CONF_ERINNERN,
+    CONF_ERINNERN_MAX,
+    CONF_ERLEDIGT_ENTITY,
+    CONF_ERLEDIGT_IST,
+    CONF_ERLEDIGT_ZUSTAND,
+    CONF_ERSATZ,
+    CONF_ERSETZEN,
     CONF_ICON,
     CONF_IM_BROWSER,
+    CONF_KENNUNG,
     CONF_KUERZEL,
     CONF_LINK,
     CONF_MELDUNGEN,
+    CONF_NACHHOLEN,
     CONF_NACHRICHT,
-    CONF_NUR_ZUHAUSE,
+    CONF_PERSON,
     CONF_PERSONEN,
     CONF_RUHE_AKTIV,
     CONF_RUHE_BIS,
     CONF_RUHE_VON,
     CONF_RUHEZEIT,
+    CONF_SPERRE,
+    CONF_SPERRE_ART,
     CONF_STANDARD_EMPFAENGER,
     CONF_TITEL,
     CONF_TON,
+    CONF_USER,
     CONF_VERLAUF_MAX,
     CONF_WICHTIGKEIT,
     DOMAIN,
+    ERSETZEN_ARTEN,
     RUHE_MODI,
     RUHE_NORMAL,
+    SPERRE_ARTEN,
     STANDARD_MELDUNG,
     SUB_EMPFAENGER,
     WICHTIGKEITEN,
@@ -64,6 +82,7 @@ from .icons import (
     speichere,
 )
 from .quellen import Aufruf, schluessel
+from .warten import Nachricht
 from .zentrale import Zentrale, geladene_zentrale
 
 
@@ -71,6 +90,8 @@ def _uhrzeit(wert: Any) -> str:
     return cv.time(wert).isoformat()
 
 
+ICON_FELD = vol.Any("", cv.matches_regex(DATEI_MUSTER.pattern + "$"))
+MINUTEN = vol.All(vol.Coerce(int), vol.Range(min=0, max=10080))
 MELDUNG_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_EMPFAENGER): vol.Any(None, [cv.string]),
@@ -78,10 +99,22 @@ MELDUNG_SCHEMA = vol.Schema(
         vol.Optional(CONF_TITEL): cv.string,
         vol.Optional(CONF_NACHRICHT): cv.string,
         vol.Optional(CONF_LINK): cv.string,
-        vol.Optional(CONF_ICON): vol.Any("", cv.matches_regex(DATEI_MUSTER.pattern + "$")),
+        vol.Optional(CONF_ICON): ICON_FELD,
         vol.Optional(CONF_TON): cv.string,
         vol.Optional(CONF_RUHEZEIT): vol.In(RUHE_MODI),
-        vol.Optional(CONF_NUR_ZUHAUSE): cv.boolean,
+        vol.Optional(CONF_ANWESENHEIT): vol.In(ANWESENHEITEN),
+        vol.Optional(CONF_NACHHOLEN): cv.boolean,
+        vol.Optional(CONF_SPERRE): MINUTEN,
+        vol.Optional(CONF_SPERRE_ART): vol.In(SPERRE_ARTEN),
+        vol.Optional(CONF_ERSETZEN): vol.In(ERSETZEN_ARTEN),
+        vol.Optional(CONF_KENNUNG): cv.string,
+        vol.Optional(CONF_ERINNERN): MINUTEN,
+        vol.Optional(CONF_ERINNERN_MAX): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=50)
+        ),
+        vol.Optional(CONF_ERLEDIGT_ENTITY): vol.Any("", cv.entity_id),
+        vol.Optional(CONF_ERLEDIGT_ZUSTAND): cv.string,
+        vol.Optional(CONF_ERLEDIGT_IST): cv.boolean,
         # Nur zur Anzeige, falls die Automation später gelöscht wird.
         vol.Optional("name"): cv.string,
         vol.Optional("meldung"): cv.string,
@@ -100,11 +133,62 @@ OPTIONEN_SCHEMA = vol.Schema(
     }
 )
 
+USER_FELDER = {
+    vol.Required(CONF_NAME): vol.All(cv.string, vol.Strip, vol.Length(min=1, max=60)),
+    vol.Optional(CONF_PERSON, default=""): vol.Any("", cv.entity_domain("person")),
+    vol.Optional(CONF_ERSATZ, default=""): vol.Any(
+        "", cv.matches_regex(r"^notify\.mobile_app_\w+$")
+    ),
+}
+SICHERUNG_SCHEMA = vol.Schema(
+    {
+        vol.Required("format"): 1,
+        vol.Required("version"): cv.string,
+        vol.Required(CONF_BARK_URL): vol.Any("", cv.url),
+        vol.Required("optionen"): OPTIONEN_SCHEMA,
+        vol.Required(CONF_MELDUNGEN): {
+            vol.All(cv.string, vol.Length(min=2, max=300)): MELDUNG_SCHEMA
+        },
+        vol.Required(CONF_USER): {cv.slug: USER_FELDER},
+        vol.Required("geraete"): [
+            {
+                vol.Required(CONF_KUERZEL): cv.slug,
+                vol.Required(CONF_NAME): vol.All(cv.string, vol.Length(min=1)),
+                vol.Required(CONF_ART): vol.In([ART_BARK, ART_APP]),
+                vol.Optional(CONF_USER): vol.Any(None, cv.slug),
+                vol.Optional(CONF_IM_BROWSER): cv.boolean,
+                vol.Optional(CONF_DIENST): cv.string,
+                vol.Optional(CONF_BARK_KEY): cv.string,
+            }
+        ],
+    }
+)
+
 type Handler = Callable[[HomeAssistant, Zentrale, dict[str, Any]], Awaitable[Any]]
 
 
 class Abgelehnt(Exception):
     """Eine Eingabe ist ungültig, der Text ist ein Fehlercode."""
+
+
+async def _warte_auf_zentrale(hass: HomeAssistant) -> Zentrale | None:
+    """Nach dem Anlegen eines Geräts lädt die Integration kurz neu."""
+    for _ in range(100):
+        if zentrale := geladene_zentrale(hass):
+            return zentrale
+        if not any(
+            entry.disabled_by is None
+            and entry.state
+            in (
+                ConfigEntryState.NOT_LOADED,
+                ConfigEntryState.SETUP_IN_PROGRESS,
+                ConfigEntryState.UNLOAD_IN_PROGRESS,
+            )
+            for entry in hass.config_entries.async_entries(DOMAIN)
+        ):
+            return None
+        await asyncio.sleep(0.1)
+    return None
 
 
 def _befehl(name: str, felder: dict[Any, Any], handler: Handler) -> tuple[Any, ...]:
@@ -117,7 +201,7 @@ def _befehl(name: str, felder: dict[Any, Any], handler: Handler) -> tuple[Any, .
         connection: websocket_api.ActiveConnection,
         msg: dict[str, Any],
     ) -> None:
-        if (zentrale := geladene_zentrale(hass)) is None:
+        if (zentrale := await _warte_auf_zentrale(hass)) is None:
             connection.send_error(msg["id"], "nicht_eingerichtet", "Nicht eingerichtet")
             return
         try:
@@ -202,6 +286,8 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
             {
                 "kuerzel": kuerzel,
                 "name": sub.title,
+                "anzeige": zentrale.anzeige(sub),
+                "user": zentrale.user_von(sub),
                 "art": sub.data[CONF_ART],
                 "dienst": sub.data.get(CONF_DIENST),
                 # Der ganze Key verlässt Home Assistant nicht.
@@ -210,11 +296,39 @@ async def _stand(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str
             }
             for kuerzel, sub in zentrale.empfaenger.items()
         ],
+        "user": [
+            {"kuerzel": k, **daten, "zuhause": zentrale.user_zuhause(k)}
+            for k, daten in zentrale.user.items()
+        ],
         "meldungen": list(meldungen.values()),
+        "wartend": [
+            {
+                "id": w["id"],
+                "auf": w["auf"],
+                "zeit": w["erstellt"],
+                "titel": w["nachricht"]["titel"],
+                "nachricht": w["nachricht"]["text"],
+                "geraete": [zentrale.anzeige(z) for z in zentrale.ziele(w["ziele"])],
+            }
+            for w in zentrale.warteliste.wartend
+        ],
+        "erinnerungen": [
+            {
+                "id": e["id"],
+                "zeit": e["naechste"],
+                "uebrig": e["uebrig"],
+                "titel": e["nachricht"]["titel"],
+                "nachricht": e["nachricht"]["text"],
+            }
+            for e in zentrale.warteliste.erinnerungen
+        ],
         "icons": await hass.async_add_executor_job(liste, icon_ordner(hass)),
         "icon_url": ICON_URL,
         "icon_adresse": zentrale.basis() is not None,
-        "verlauf": zentrale.verlauf,
+        "verlauf": [
+            {k: v for k, v in e.items() if k != "erneut"} | {"erneut": "erneut" in e}
+            for e in zentrale.verlauf
+        ],
         "dienste": sorted(
             f"notify.{name}"
             for name in hass.services.async_services_for_domain("notify")
@@ -251,15 +365,23 @@ async def _empfaenger_speichern(
     wert = msg["wert"].strip() or (sub.data[feld] if sub else "")
     if art == ART_BARK and not entry.data.get(CONF_BARK_URL):
         raise Abgelehnt("kein_bark_server")
-    if fehler := pruefe_empfaenger(hass, entry, art, name, wert, sub and sub.subentry_id):
+    user = msg[CONF_USER] if CONF_USER in msg else sub and sub.data.get(CONF_USER)
+    if user is not None and user not in zentrale.user:
+        raise Abgelehnt("unbekannt")
+    if fehler := pruefe_empfaenger(
+        hass, entry, art, name, wert, sub and sub.subentry_id, user
+    ):
         raise Abgelehnt(next(iter(fehler.values())))
-    zusatz = {k: msg[k] for k in (CONF_IM_BROWSER,) if k in msg}
+    zusatz = {k: msg[k] for k in (CONF_IM_BROWSER,) if k in msg} | {CONF_USER: user}
     if sub:
         hass.config_entries.async_update_subentry(
             entry, sub, title=name, data={**sub.data, feld: wert, **zusatz}
         )
         return
-    kuerzel = slugify(name)
+    besitzer = zentrale.user[user]["name"] if user else ""
+    if besitzer.casefold() in name.casefold():
+        besitzer = ""
+    kuerzel = neues_kuerzel(zentrale.empfaenger, besitzer, name)
     hass.config_entries.async_add_subentry(
         entry,
         ConfigSubentry(
@@ -306,11 +428,14 @@ async def _meldung_testen(
 ) -> dict[str, Any]:
     """Probe mit den Einstellungen aus dem Formular, ohne sie zu speichern."""
     daten = msg["daten"]
+    # Eine Probe soll immer sofort ankommen.
     regeln = {
         **STANDARD_MELDUNG,
         **daten,
-        CONF_NUR_ZUHAUSE: False,
+        CONF_ANWESENHEIT: ANWESEND_EGAL,
         CONF_RUHEZEIT: RUHE_NORMAL,
+        CONF_SPERRE: 0,
+        CONF_ERINNERN: 0,
     }
     return await zentrale.async_senden(
         meldung=daten.get("name") or "Probe",
@@ -324,6 +449,166 @@ async def _meldung_testen(
 
 async def _optionen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> None:
     zentrale.setze_optionen(**msg["daten"])
+
+
+async def _user_speichern(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> str:
+    alle = zentrale.user
+    kuerzel = msg.get(CONF_KUERZEL)
+    if kuerzel is not None and kuerzel not in alle:
+        raise Abgelehnt("unbekannt")
+    name = msg[CONF_NAME]
+    if any(
+        k != kuerzel and u["name"].casefold() == name.casefold()
+        for k, u in alle.items()
+    ):
+        raise Abgelehnt("name_vorhanden")
+    kuerzel = kuerzel or neues_kuerzel(alle, name)
+    daten = {"name": name, CONF_PERSON: msg[CONF_PERSON], CONF_ERSATZ: msg[CONF_ERSATZ]}
+    zentrale.setze_optionen(**{CONF_USER: {**alle, kuerzel: daten}})
+    return kuerzel
+
+
+async def _user_loeschen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> None:
+    """User löschen, seine Geräte bleiben ohne User erhalten."""
+    kuerzel = msg[CONF_KUERZEL]
+    if kuerzel not in zentrale.user:
+        raise Abgelehnt("unbekannt")
+    for sub in zentrale.empfaenger.values():
+        if sub.data.get(CONF_USER) == kuerzel:
+            hass.config_entries.async_update_subentry(
+                zentrale.entry, sub, data={**sub.data, CONF_USER: None}
+            )
+    zentrale.setze_optionen(
+        **{CONF_USER: {k: u for k, u in zentrale.user.items() if k != kuerzel}}
+    )
+    zentrale.raeume_auf()
+
+
+async def _schreiben(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> dict[str, Any]:
+    """Selbst geschriebene Nachricht verschicken."""
+    titel, text = msg["titel"].strip(), msg["nachricht"].strip()
+    if not titel and not text:
+        raise Abgelehnt("text_leer")
+    return await zentrale.async_direkt(
+        Nachricht(
+            text=text or titel,
+            titel=titel or "Nachricht",
+            gruppe="Selbst geschrieben",
+            stufe=msg[CONF_WICHTIGKEIT],
+            url=msg[CONF_LINK].strip() or None,
+            icon=msg[CONF_ICON] or None,
+        ),
+        msg[CONF_EMPFAENGER],
+    )
+
+
+async def _erneut(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> dict[str, Any]:
+    if (ergebnis := await zentrale.async_erneut(msg["eintrag"])) is None:
+        raise Abgelehnt("unbekannt")
+    return ergebnis
+
+
+async def _verwerfen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> None:
+    if not zentrale.verwirf(msg["eintrag"]):
+        raise Abgelehnt("unbekannt")
+
+
+async def _entitaeten(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> list[dict[str, Any]]:
+    """Entitäten für „erledigt, wenn“ suchen."""
+    worte = msg["suche"].casefold().split()
+    treffer = [
+        state
+        for state in hass.states.async_all()
+        if all(w in f"{state.entity_id} {state.name}".casefold() for w in worte)
+    ]
+    treffer.sort(key=lambda s: (s.entity_id != msg["suche"], s.name.casefold()))
+    return [
+        {
+            "entity_id": s.entity_id,
+            "name": s.name,
+            "zustand": s.state,
+            "zustaende": [str(o) for o in s.attributes.get("options", [])]
+            or (["on", "off"] if s.state in ("on", "off") else []),
+        }
+        for s in treffer[:25]
+    ]
+
+
+async def _sichern(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> dict[str, Any]:
+    """Alle Einstellungen, Bark-Keys nur auf ausdrücklichen Wunsch."""
+    felder = [CONF_ART, CONF_USER, CONF_IM_BROWSER, CONF_DIENST]
+    if msg["mit_keys"]:
+        felder.append(CONF_BARK_KEY)
+    return {
+        "format": 1,
+        "version": str((await async_get_integration(hass, DOMAIN)).version),
+        CONF_BARK_URL: zentrale.entry.data.get(CONF_BARK_URL, ""),
+        "optionen": {str(k): zentrale.option(str(k)) for k in OPTIONEN_SCHEMA.schema},
+        CONF_MELDUNGEN: zentrale.meldungen,
+        CONF_USER: zentrale.user,
+        "geraete": [
+            {
+                CONF_KUERZEL: kuerzel,
+                CONF_NAME: sub.title,
+                **{f: sub.data[f] for f in felder if f in sub.data},
+            }
+            for kuerzel, sub in zentrale.empfaenger.items()
+        ],
+    }
+
+
+async def _einspielen(
+    hass: HomeAssistant, zentrale: Zentrale, msg: dict
+) -> dict[str, Any]:
+    """Sicherung übernehmen. Zusätzlich vorhandene Geräte und User bleiben."""
+    daten = msg["daten"]
+    entry = zentrale.entry
+    ohne_key = []
+    # Kein await ab hier, damit nie ein halber Stand geladen wird.
+    for geraet in daten["geraete"]:
+        kuerzel, name = geraet[CONF_KUERZEL], geraet[CONF_NAME]
+        sub = zentrale.empfaenger.get(kuerzel)
+        neu = {k: v for k, v in geraet.items() if k != CONF_NAME}
+        feld = CONF_BARK_KEY if geraet[CONF_ART] == ART_BARK else CONF_DIENST
+        if not neu.get(feld):
+            if sub is None or not sub.data.get(feld):
+                besitzer = daten[CONF_USER].get(geraet.get(CONF_USER), {})
+                ohne_key.append(f"{besitzer.get(CONF_NAME, '')} {name}".strip())
+                continue
+            neu[feld] = sub.data[feld]
+        if sub:
+            hass.config_entries.async_update_subentry(entry, sub, title=name, data=neu)
+        else:
+            hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    data=MappingProxyType(neu),
+                    subentry_type=SUB_EMPFAENGER,
+                    title=name,
+                    unique_id=f"{SUB_EMPFAENGER}-{kuerzel}",
+                ),
+            )
+    hass.config_entries.async_update_entry(
+        entry,
+        data={CONF_BARK_URL: daten[CONF_BARK_URL]} if daten[CONF_BARK_URL] else {},
+        options={
+            **entry.options,
+            **daten["optionen"],
+            CONF_USER: {**zentrale.user, **daten[CONF_USER]},
+            CONF_MELDUNGEN: {
+                key: {**STANDARD_MELDUNG, **m}
+                for key, m in daten[CONF_MELDUNGEN].items()
+            },
+        },
+    )
+    zentrale.raeume_auf()
+    return {"ohne_key": ohne_key}
 
 
 async def _icon_hochladen(hass: HomeAssistant, zentrale: Zentrale, msg: dict) -> str:
@@ -365,6 +650,7 @@ def async_registrieren(hass: HomeAssistant) -> None:
                 vol.Required(CONF_NAME): text,
                 vol.Optional("wert", default=""): text,
                 vol.Optional(CONF_IM_BROWSER): cv.boolean,
+                vol.Optional(CONF_USER): vol.Any(None, text),
             },
             _empfaenger_speichern,
         ),
@@ -394,6 +680,29 @@ def async_registrieren(hass: HomeAssistant) -> None:
             },
             _meldung_testen,
         ),
+        _befehl(
+            "user_speichern",
+            {vol.Optional(CONF_KUERZEL): text, **USER_FELDER},
+            _user_speichern,
+        ),
+        _befehl("user_loeschen", {vol.Required(CONF_KUERZEL): text}, _user_loeschen),
+        _befehl(
+            "schreiben",
+            {
+                vol.Required(CONF_EMPFAENGER): [text],
+                vol.Optional("titel", default=""): text,
+                vol.Optional("nachricht", default=""): text,
+                vol.Optional(CONF_WICHTIGKEIT, default=ACTIVE): vol.In(WICHTIGKEITEN),
+                vol.Optional(CONF_LINK, default=""): text,
+                vol.Optional(CONF_ICON, default=""): ICON_FELD,
+            },
+            _schreiben,
+        ),
+        _befehl("erneut", {vol.Required("eintrag"): text}, _erneut),
+        _befehl("verwerfen", {vol.Required("eintrag"): text}, _verwerfen),
+        _befehl("entitaeten", {vol.Required("suche"): text}, _entitaeten),
+        _befehl("sichern", {vol.Optional("mit_keys", default=False): bool}, _sichern),
+        _befehl("einspielen", {vol.Required("daten"): SICHERUNG_SCHEMA}, _einspielen),
         _befehl("optionen", {vol.Required("daten"): OPTIONEN_SCHEMA}, _optionen),
         _befehl(
             "icon_hochladen",

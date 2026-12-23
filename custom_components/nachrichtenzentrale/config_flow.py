@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Container
 import re
 from typing import Any
 
@@ -48,6 +49,7 @@ from .const import (
     CONF_RUHE_AKTIV,
     CONF_RUHE_BIS,
     CONF_RUHE_VON,
+    CONF_USER,
     CONF_VERLAUF_MAX,
     DOMAIN,
     STANDARD_OPTIONEN,
@@ -93,17 +95,20 @@ def pruefe_empfaenger(
     name: str,
     wert: str,
     eigene_id: str | None = None,
+    user: str | None = None,
 ) -> dict[str, str]:
-    """Eingaben eines Empfängers prüfen, liefert Fehler nach Feld."""
+    """Eingaben eines Geräts prüfen, liefert Fehler nach Feld."""
     errors: dict[str, str] = {}
     if not name:
         errors[CONF_NAME] = "name_leer"
-    for kuerzel, sub in subentries(entry, SUB_EMPFAENGER).items():
-        if sub.subentry_id != eigene_id and (
-            sub.title.casefold() == name.casefold()
-            or (eigene_id is None and kuerzel == slugify(name))
-        ):
-            errors[CONF_NAME] = "name_vorhanden"
+    # Zwei User dürfen beide ein „iPhone“ haben.
+    if any(
+        sub.subentry_id != eigene_id
+        and sub.data.get(CONF_USER) == user
+        and sub.title.casefold() == name.casefold()
+        for sub in subentries(entry, SUB_EMPFAENGER).values()
+    ):
+        errors[CONF_NAME] = "name_vorhanden"
     if art == ART_BARK and not KEY_MUSTER.fullmatch(wert):
         errors[CONF_BARK_KEY] = "ungueltiger_key"
     if art == ART_APP and not hass.services.has_service(
@@ -113,10 +118,19 @@ def pruefe_empfaenger(
     return errors
 
 
+def neues_kuerzel(vorhanden: Container[str], *teile: str) -> str:
+    """Freies Kürzel aus einem Namen bilden."""
+    basis = slugify(" ".join(teile))
+    kuerzel, nummer = basis, 2
+    while kuerzel in vorhanden:
+        kuerzel, nummer = f"{basis}_{nummer}", nummer + 1
+    return kuerzel
+
+
 class ZentraleConfigFlow(ConfigFlow, domain=DOMAIN):
     """Ersteinrichtung."""
 
-    VERSION = 2
+    VERSION = 3
 
     @staticmethod
     @callback
@@ -303,14 +317,20 @@ class EmpfaengerFlow(ConfigSubentryFlow):
             name = user_input[CONF_NAME].strip()
             wert = user_input[feld].strip()
             errors = pruefe_empfaenger(
-                self.hass, entry, art, name, wert, sub and sub.subentry_id
+                self.hass,
+                entry,
+                art,
+                name,
+                wert,
+                sub and sub.subentry_id,
+                sub and sub.data.get(CONF_USER),
             )
             if not errors:
                 if sub is not None:
                     return self.async_update_and_abort(
                         entry, sub, title=name, data_updates={feld: wert}
                     )
-                kuerzel = slugify(name)
+                kuerzel = neues_kuerzel(subentries(entry, SUB_EMPFAENGER), name)
                 return self.async_create_entry(
                     title=name,
                     data={CONF_KUERZEL: kuerzel, CONF_ART: art, feld: wert},

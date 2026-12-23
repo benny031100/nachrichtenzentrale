@@ -1,13 +1,15 @@
 import base64
+from datetime import timedelta
 import json
 from pathlib import Path
+from aiohttp import web
 import pytest
 import yaml
 from homeassistant import config_entries
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, device_registry as dr
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 from unittest.mock import patch
 D="nachrichtenzentrale"; B="http://bark.local:8080"
 PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -41,7 +43,10 @@ def posts(m): return [c[2] for c in m.mock_calls if c[0].upper()=="POST"]
 async def send(hass,**k): return await hass.services.async_call(D,"senden",k,blocking=True,return_response=True)
 
 @pytest.fixture
-async def ws(hass, e, hass_ws_client):
+async def ws(hass, e, hass_ws_client, monkeypatch):
+    # Zeitsprünge würden sonst das Lebenszeichen auslösen und die Verbindung trennen.
+    echt=web.WebSocketResponse
+    monkeypatch.setattr(web,"WebSocketResponse",lambda **k: echt(**{**k,"heartbeat":None}))
     c=await hass_ws_client(hass)
     async def rufe(befehl, fehler=None, **k):
         await c.send_json_auto_id({"type":f"{D}/{befehl}",**k})
@@ -146,7 +151,7 @@ async def test_ruhe(hass,e,ws,aioclient_mock,freezer,jetzt,ruhig):
     r=await ws("meldung_testen",daten={"ruhezeit":"verwerfen"},titel="P"); assert r["status"]=="gesendet"  # Probe kommt immer an
 
 async def test_zuhause_und_optionen(hass,e,ws):
-    await ws("meldung_speichern",schluessel="allgemein/pakete",daten={"nur_zuhause":True})
+    await ws("meldung_speichern",schluessel="allgemein/pakete",daten={"anwesenheit":"jemand"})
     hass.states.async_set("person.max","Arbeit"); hass.states.async_set("person.anna","unknown")
     r=await send(hass,meldung="Pakete",nachricht="x"); assert r["grund"]=="niemand_zuhause"
     hass.states.async_set("person.anna","home")
@@ -250,18 +255,172 @@ async def test_nur_admins(hass,e,hass_ws_client,hass_read_only_access_token):
     c=await hass_ws_client(hass,hass_read_only_access_token)
     await c.send_json_auto_id({"type":f"{D}/stand"}); assert (await c.receive_json())["error"]["code"]=="unauthorized"
 
+async def test_umstellung_von_version_2(hass,aioclient_mock,entity_registry):
+    aioclient_mock.post(B+"/push",json={"code":200})
+    entity_registry.async_get_or_create("person","person","1",suggested_object_id="max",original_name="Max")
+    def geraet(name,**d): return {"subentry_type":"empfaenger","title":name,"unique_id":f"empfaenger-{d['kuerzel']}","data":{"art":"bark","im_browser":False,**d}}
+    alt={"empfaenger":["maxs_iphone"],"wichtigkeit":"active","titel":"T","nachricht":"N","url":"","icon":"","ton":"","ruhezeit":"leise","nur_zuhause":False,"name":"X","meldung":"x"}
+    e=MockConfigEntry(domain=D,version=2,data={"bark_url":B},options={"standard_empfaenger":["maxs_iphone"],"meldungen":{"allgemein/x":alt}},subentries_data=[geraet("Maxs iPhone",kuerzel="maxs_iphone",bark_key="K1"),geraet("Tablet",kuerzel="tablet",bark_key="K2")])
+    e.add_to_hass(hass); assert await hass.config_entries.async_setup(e.entry_id); await hass.async_block_till_done()
+    z=e.runtime_data; assert e.version==3 and z.user=={"max":{"name":"Max","person":"person.max","ersatz":""}}
+    assert z.user_von(z.empfaenger["maxs_iphone"])=="max" and z.user_von(z.empfaenger["tablet"]) is None
+    r=await send(hass,meldung="x"); assert r["empfaenger"]==["Maxs iPhone"] and r["user"]==["max"] and (r["titel"],r["nachricht"])==("T","N")
+
+@pytest.fixture
+async def familie(hass, ws):
+    """Max mit iPhone und iPad, Anna mit iPhone und Ersatzweg."""
+    hass.states.async_set("person.max","home"); hass.states.async_set("person.anna","Arbeit")
+    assert await ws("user_speichern",name="Max",person="person.max")=="max"
+    assert await ws("user_speichern",name=" Anna ",person="person.anna",ersatz="notify.mobile_app_ipad")=="anna"
+    await ws("empfaenger_speichern",kuerzel="max_iphone",name="iPhone",user="max")
+    await ws("empfaenger_speichern",kuerzel="max_ipad",name="iPad",user="max")
+    await ws("empfaenger_speichern",name="iPhone",wert="KEYA",user="anna")
+
+def namen(r): return (r["status"],r["grund"],r["empfaenger"],r["wartet"])
+async def stell(ws, **d): await ws("meldung_speichern",schluessel="allgemein/m",daten=d)
+async def warte(hass, freezer, **zeit):
+    freezer.tick(timedelta(**zeit)); async_fire_time_changed(hass); await hass.async_block_till_done(wait_background_tasks=True)
+
+async def test_user_und_geraete(hass, e, ws, familie):
+    s=await ws("stand")
+    assert {g["kuerzel"]:(g["user"],g["anzeige"]) for g in s["empfaenger"]}=={"max_iphone":("max","Max iPhone"),"max_ipad":("max","Max iPad"),"anna_iphone":("anna","Anna iPhone")}
+    assert {u["kuerzel"]:u["zuhause"] for u in s["user"]}=={"max":True,"anna":False}
+    await ws("empfaenger_speichern","name_vorhanden",name="IPHONE",wert="K",user="max")
+    await ws("empfaenger_speichern","unbekannt",name="Neu",wert="K",user="niemand")
+    await ws("user_speichern","name_vorhanden",name="max"); await ws("user_speichern","invalid_format",name=" ")
+    await stell(ws,empfaenger=["user:max"]); assert (await send(hass,meldung="m"))["empfaenger"]==["Max iPhone","Max iPad"]
+    await ws("empfaenger_speichern",name="Uhr",wert="KEYU",user="max")  # neues Gerät ist sofort dabei
+    assert (await send(hass,meldung="m"))["empfaenger"]==["Max iPhone","Max iPad","Max Uhr"]
+    await stell(ws,empfaenger=["max_ipad","user:anna"]); r=await send(hass,meldung="m"); assert r["empfaenger"]==["Max iPad","Anna iPhone"] and r["user"]==["max","anna"]
+    await ws("user_speichern",kuerzel="anna",name="Anni",person="person.anna"); assert (await send(hass,meldung="m"))["empfaenger"]==["Max iPad","Anni iPhone"]
+    await ws("user_loeschen",kuerzel="anna"); s=await ws("stand")
+    assert [g["user"] for g in s["empfaenger"] if g["kuerzel"]=="anna_iphone"]==[None] and e.runtime_data.meldungen["allgemein/m"]["empfaenger"]==["max_ipad"]
+
+async def test_anwesenheit_pro_user(hass, ws, familie):
+    alle=["user:max","user:anna"]
+    await stell(ws,empfaenger=alle,anwesenheit="zuhause"); assert namen(await send(hass,meldung="m"))==("gesendet",None,["Max iPhone","Max iPad"],[])
+    await stell(ws,empfaenger=alle,anwesenheit="unterwegs"); assert (await send(hass,meldung="m"))["empfaenger"]==["Anna iPhone"]
+    hass.states.async_set("person.max","unknown"); assert len((await send(hass,meldung="m"))["empfaenger"])==3  # im Zweifel senden
+    hass.states.async_set("person.max","home"); await stell(ws,empfaenger=["user:max"],anwesenheit="unterwegs",nachholen=True)
+    assert namen(await send(hass,meldung="m"))==("unterdrueckt","niemand_unterwegs",[],[])
+
+async def test_beim_heimkommen_nachholen(hass, e, ws, familie, aioclient_mock, freezer):
+    await stell(ws,empfaenger=["user:max","user:anna"],anwesenheit="zuhause",nachholen=True,nachricht="Fertig")
+    assert namen(await send(hass,meldung="m"))==("gesendet",None,["Max iPhone","Max iPad"],["Anna iPhone"])
+    await send(hass,meldung="m"); assert len((await ws("stand"))["wartend"])==1  # gleiche Nachricht nur einmal
+    assert await hass.config_entries.async_reload(e.entry_id); await hass.async_block_till_done()  # übersteht Neuladen
+    hass.states.async_set("person.anna","unknown"); await warte(hass,freezer,minutes=1); assert (await ws("stand"))["wartend"]
+    hass.states.async_set("person.anna","home"); await hass.async_block_till_done()
+    p=posts(aioclient_mock)[-1]; assert p["device_key"]=="KEYA" and p["body"].startswith("Fertig (") and p["body"].endswith(" Uhr)")
+    assert not (await ws("stand"))["wartend"]
+    hass.states.async_set("person.anna","Arbeit"); await send(hass,meldung="m"); await warte(hass,freezer,hours=49); assert not (await ws("stand"))["wartend"]  # verfällt
+
+async def test_nachholen_wenn_jemand_heimkommt(hass, ws, familie):
+    hass.states.async_set("person.max","Arbeit"); await stell(ws,empfaenger=["user:max","user:anna"],anwesenheit="jemand",nachholen=True)
+    assert namen(await send(hass,meldung="m"))[:3]==("wartet","niemand_zuhause",[])
+    hass.states.async_set("person.max","home"); await hass.async_block_till_done()
+    assert (await ws("stand"))["verlauf"][0]["empfaenger"]==["Max iPhone","Max iPad","Anna iPhone"]
+
+async def test_zusammenfassung(hass, e, ws, familie, aioclient_mock, freezer):
+    await hass.config.async_set_time_zone("Europe/Berlin"); freezer.move_to("2026-12-21 23:30:00+01:00")
+    await ws("optionen",daten={"ruhe_aktiv":True})
+    await stell(ws,empfaenger=["max_iphone","anna_iphone"],ruhezeit="sammeln",titel="{titel}")
+    assert namen(await send(hass,meldung="m",titel="Eins",nachricht="a"))==("wartet","ruhezeit",[],["Max iPhone","Anna iPhone"])
+    await send(hass,meldung="m",titel="Zwei",nachricht="b\nc"); await stell(ws,empfaenger=["max_iphone"],ruhezeit="sammeln"); await send(hass,meldung="m",titel="Drei",nachricht="Drei")
+    n=len(posts(aioclient_mock)); r=await send(hass,meldung="m",wichtigkeit="critical",nachricht="Feuer"); assert r["status"]=="gesendet"
+    await warte(hass,freezer,hours=7); assert len(posts(aioclient_mock))==n+1  # 6:30 Uhr, noch still
+    assert await hass.config_entries.async_reload(e.entry_id); await hass.async_block_till_done()
+    await warte(hass,freezer,minutes=31); p=posts(aioclient_mock)[n+1:]; assert len(p)==2
+    k={x["device_key"]:x for x in p}
+    assert k["KEY1"]["title"]=="3 Nachrichten aus der Ruhezeit" and k["KEY1"]["body"]=="• Eins: a (21.12. 23:30 Uhr)\n• Zwei: b, c (21.12. 23:30 Uhr)\n• Drei (21.12. 23:30 Uhr)"
+    assert k["KEYA"]["title"]=="2 Nachrichten aus der Ruhezeit"
+    await warte(hass,freezer,hours=1); assert len(posts(aioclient_mock))==n+3
+
+def test_zusammenfassung_bleibt_kurz():
+    from custom_components.nachrichtenzentrale.warten import zusammenfassung
+    n={"text":"x"*200,"titel":"T","gruppe":"G"}
+    t=zusammenfassung([{"nachricht":n,"erstellt":"2026-12-21T10:00:00+01:00"}]*50).text; assert len(t)<1600 and t.endswith("weitere")
+
+async def test_doppelte(hass, ws, familie, aioclient_mock, freezer):
+    await stell(ws,empfaenger=["max_iphone"],sperre=5)
+    assert (await send(hass,meldung="m",nachricht="a"))["status"]=="gesendet"
+    assert (await send(hass,meldung="m",nachricht="a"))["grund"]=="doppelt"
+    assert (await send(hass,meldung="m",nachricht="b"))["status"]=="gesendet"
+    freezer.tick(timedelta(minutes=6)); assert (await send(hass,meldung="m",nachricht="a"))["status"]=="gesendet"
+    await stell(ws,empfaenger=["max_iphone"],sperre=5,sperre_art="alle"); await send(hass,meldung="m",nachricht="c"); assert (await send(hass,meldung="m",nachricht="d"))["grund"]=="doppelt"
+    freezer.tick(timedelta(minutes=6)); aioclient_mock.clear_requests(); aioclient_mock.post(B+"/push",status=400)
+    for _ in range(2):  # Fehlgeschlagenes sperrt nicht
+        with pytest.raises(HomeAssistantError): await send(hass,meldung="m",nachricht="e")
+
+async def test_ersetzen(hass, ws, familie, automationen, aioclient_mock):
+    await stell(ws,empfaenger=["max_iphone"],ersetzen="nachricht"); await send(hass,meldung="m",nachricht="a"); await send(hass,meldung="m",nachricht="b")
+    a,b=posts(aioclient_mock)[-2:]; assert a["id"]==b["id"]
+    # Gleiche Kennung ersetzt auch andere Nachrichten derselben Automation.
+    for m in ("akku_schwach","geladen"): await ws("meldung_speichern",schluessel=f"automation:a1/{m}",daten={"empfaenger":["max_iphone"],"ersetzen":"kennung","kennung":"fest"})
+    await feuere(hass,"akku",name="T",leer=True); await feuere(hass,"akku",name="T",leer=False); c,d=posts(aioclient_mock)[-2:]; assert c["id"]==d["id"]!=a["id"]
+    await ws("meldung_speichern",schluessel="automation:a1/akku_schwach",daten={"empfaenger":["max_iphone"],"ersetzen":"kennung","kennung":"{geraet}"})
+    await feuere(hass,"akku",name="X",leer=True); await feuere(hass,"akku",name="Y",leer=True); x,y=posts(aioclient_mock)[-2:]; assert x["id"]!=y["id"]
+
+async def test_erinnern(hass, e, ws, familie, aioclient_mock, freezer):
+    regel=dict(empfaenger=["max_iphone"],erinnern=10,erinnern_max=2,erledigt_entity="sensor.trockner",erledigt_zustand="end",erledigt_ist=False,titel="Fertig")
+    hass.states.async_set("sensor.trockner","end"); await stell(ws,**regel); n=len(posts(aioclient_mock))
+    def neu(): return posts(aioclient_mock)[n:]
+    await send(hass,meldung="m"); await warte(hass,freezer,minutes=5); assert len(neu())==1
+    await warte(hass,freezer,minutes=6); assert neu()[1]["title"]=="Erinnerung: Fertig" and neu()[0]["id"]==neu()[1]["id"]
+    assert await hass.config_entries.async_reload(e.entry_id); await hass.async_block_till_done(); assert (await ws("stand"))["erinnerungen"][0]["uebrig"]==1
+    hass.states.async_set("sensor.trockner","unavailable"); await hass.async_block_till_done(); assert (await ws("stand"))["erinnerungen"]
+    hass.states.async_set("sensor.trockner","running"); await hass.async_block_till_done(); assert not (await ws("stand"))["erinnerungen"]
+    await warte(hass,freezer,minutes=30); assert len(neu())==2
+    await send(hass,meldung="m"); assert not (await ws("stand"))["erinnerungen"]  # schon erledigt
+    hass.states.async_set("sensor.trockner","end"); await send(hass,meldung="m"); n=len(posts(aioclient_mock))
+    for _ in range(5): await warte(hass,freezer,minutes=11)
+    assert len(neu())==2  # höchstens zweimal
+    await send(hass,meldung="m"); x=(await ws("stand"))["erinnerungen"][0]["id"]; await ws("verwerfen",eintrag=x); assert not (await ws("stand"))["erinnerungen"]; await ws("verwerfen","unbekannt",eintrag=x)
+    await send(hass,meldung="m"); await stell(ws,**{**regel,"erinnern":0}); assert not (await ws("stand"))["erinnerungen"]
+
+async def test_ersatzweg(hass, ws, familie, aioclient_mock):
+    aioclient_mock.clear_requests(); aioclient_mock.post(B+"/push",status=400); n=len(hass.apps)
+    await stell(ws,empfaenger=["user:anna"]); r=await send(hass,meldung="m",nachricht="x")
+    assert r["status"]=="teilweise" and r["empfaenger"]==["Anna (Ersatzweg)"] and "Anna iPhone" in r["fehler"] and len(hass.apps)==n+1
+    await stell(ws,empfaenger=["max_iphone"])  # ohne Ersatzweg
+    with pytest.raises(HomeAssistantError): await send(hass,meldung="m",nachricht="x")
+
+async def test_schreiben_und_erneut(hass, ws, familie, aioclient_mock):
+    r=await ws("schreiben",empfaenger=["user:max"],nachricht="Essen ist fertig",wichtigkeit="time_sensitive",url="/kueche")
+    assert r["empfaenger"]==["Max iPhone","Max iPad"]; p=posts(aioclient_mock)[-1]; assert p["body"]=="Essen ist fertig" and p["title"]=="Nachricht" and p["url"]=="homeassistant://navigate/kueche"
+    await ws("schreiben","text_leer",empfaenger=["user:max"]); assert (await ws("schreiben",empfaenger=[],titel="x"))["grund"]=="kein_empfaenger"
+    v=[x for x in (await ws("stand"))["verlauf"] if x["erneut"]][0]; r=await ws("erneut",eintrag=v["id"]); assert r["nachricht"]=="Essen ist fertig" and r["id"]!=v["id"]
+    await ws("erneut","unbekannt",eintrag="x")
+    assert "erneut" not in hass.states.async_all("sensor")[0].attributes["verlauf"][0]
+
+async def test_entitaeten(hass, ws):
+    hass.states.async_set("sensor.trockner","end",{"friendly_name":"Trockner Status","options":["end","running"]}); hass.states.async_set("binary_sensor.tuer","on")
+    assert (await ws("entitaeten",suche="status trock"))==[{"entity_id":"sensor.trockner","name":"Trockner Status","zustand":"end","zustaende":["end","running"]}]
+    assert (await ws("entitaeten",suche="binary_sensor.tuer"))[0]["zustaende"]==["on","off"]
+
+async def test_sichern_und_einspielen(hass, e, ws, familie):
+    await stell(ws,empfaenger=["user:anna"],titel="Alt"); await ws("optionen",daten={"ruhe_aktiv":True,"standard_empfaenger":["user:max"]})
+    ohne=await ws("sichern"); assert "KEY" not in json.dumps(ohne); mit=await ws("sichern",mit_keys=True); assert "KEYA" in json.dumps(mit)
+    await stell(ws,titel="Neu"); await ws("user_loeschen",kuerzel="anna"); await ws("empfaenger_loeschen",kuerzel="anna_iphone"); await ws("empfaenger_speichern",kuerzel="max_iphone",name="Telefon")
+    assert (await ws("einspielen",daten=ohne))=={"ohne_key":["Anna iPhone"]}
+    assert (await ws("einspielen",daten=mit))=={"ohne_key":[]}
+    s=await ws("stand"); assert {g["anzeige"] for g in s["empfaenger"]}=={"Max iPhone","Max iPad","Anna iPhone"} and s["optionen"]["ruhe_aktiv"]
+    assert e.runtime_data.empfaenger["max_iphone"].data["bark_key"]=="KEY1" and e.options["standard_empfaenger"]==["user:max"]
+    assert (await ws("sichern",mit_keys=True))["user"]==mit["user"]; await ws("einspielen",daten=mit); r=await send(hass,meldung="m",wichtigkeit="critical"); assert r["titel"]=="Alt"
+    await ws("einspielen","invalid_format",daten={**mit,"format":2}); await ws("einspielen","invalid_format",daten={**mit,"geraete":[{"kuerzel":"../x"}]})
+
 async def test_umstellung_von_version_1(hass,aioclient_mock,hass_storage):
     aioclient_mock.post(B+"/push",json={"code":200})
     def eintrag(typ,name,**d): return {"subentry_type":typ,"title":name,"unique_id":f"{typ}-{d['kuerzel']}","data":d}
     e=MockConfigEntry(domain=D,title="Nachrichtenzentrale",version=1,data={"bark_url":B},options={"ruhe_aktiv":False,"ruhe_von":"22:00:00","ruhe_bis":"07:00:00","personen":[],"verlauf_max":100},subentries_data=[
         eintrag("empfaenger","Max iPhone",kuerzel="max_iphone",art="bark",bark_key="K1"),eintrag("empfaenger","Max iPad",kuerzel="max_ipad",art="bark",bark_key="K2"),
-        eintrag("kategorie","Lieferungen",kuerzel="pakete",wichtigkeit="active",ruhezeit="verwerfen",nur_zuhause=False,empfaenger=["max_ipad"],ton="bell")])
+        eintrag("kategorie","Lieferungen",kuerzel="pakete",wichtigkeit="active",ruhezeit="verwerfen",nur_zuhause=True,empfaenger=["max_ipad"],ton="bell")])
     hass_storage[f"{D}.{e.entry_id}"]={"version":1,"minor_version":1,"key":f"{D}.{e.entry_id}","data":{"verlauf":[{"zeit":"2026-12-21T10:00:00+01:00","kategorie":"Alt","titel":"T","nachricht":"N","wichtigkeit":"active","status":"gesendet","grund":None,"empfaenger":[],"fehler":{}}]}}
     e.add_to_hass(hass); assert await hass.config_entries.async_setup(e.entry_id); await hass.async_block_till_done()
-    assert e.version==2 and {s.subentry_type for s in e.subentries.values()}=={"empfaenger"}
+    assert e.version==3 and {s.subentry_type for s in e.subentries.values()}=={"empfaenger"}
     r=await send(hass,kategorie="pakete",nachricht="x",wichtigkeit="time_sensitive")  # alter Aufruf
     assert r["empfaenger"]==["Max iPad"] and r["wichtigkeit"]=="time_sensitive" and posts(aioclient_mock)[-1]["sound"]=="bell"
-    assert e.runtime_data.meldungen["allgemein/pakete"]["ruhezeit"]=="verwerfen"
+    m=e.runtime_data.meldungen["allgemein/pakete"]; assert m["ruhezeit"]=="verwerfen" and m["anwesenheit"]=="jemand" and "nur_zuhause" not in m
     v=await hass.services.async_call(D,"verlauf",{"kategorie":"Alt"},blocking=True,return_response=True); assert len(v["verlauf"])==1
 
 async def test_bark_url(hass,aioclient_mock):

@@ -51,7 +51,7 @@ class ZentraleEntity(Entity):
             identifiers={
                 (DOMAIN, f"{entry_id}-{sub.subentry_type}-{sub.data[CONF_KUERZEL]}")
             },
-            name=sub.title,
+            name=zentrale.anzeige(sub),
             model=modell,
             entry_type=DeviceEntryType.SERVICE,
         )

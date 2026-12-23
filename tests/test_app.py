@@ -83,3 +83,4 @@ def test_versionen_passen_zusammen():
     """App und Integration werden gemeinsam veröffentlicht."""
     manifest = json.loads((ORDNER / f"custom_components/{D}/manifest.json").read_text())
     assert f'version: "{manifest["version"]}"' in (ORDNER / "app/config.yaml").read_text()
+    assert f'VERSION = "{manifest["version"]}"' in (ORDNER / "app/www/app.js").read_text("utf-8")

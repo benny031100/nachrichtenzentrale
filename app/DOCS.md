@@ -7,7 +7,7 @@ in der App stellst du sie ein. Nachrichten kommen auch an, wenn die App gerade n
 
 1. Integration Nachrichtenzentrale über den Marketplace installieren, Home Assistant neu starten.
 2. App starten und in der Seitenleiste „Nachrichten“ öffnen.
-3. Adresse des Bark-Servers eintragen, dann unter „Empfänger“ die Geräte anlegen und testen.
+3. Adresse des Bark-Servers eintragen, dann unter „User“ die User anlegen und ihre Geräte hinzufügen.
 
 ## Nachrichten einstellen
 
@@ -17,8 +17,32 @@ eigene Namen, dann lassen sie sich einzeln einstellen.
 
 Platzhalter wie `{geraet}` füllt die Automation über `werte`.
 
+Als Empfänger wählst du User mit allen ihren Geräten oder einzelne Geräte.
+
 Dashboards öffnen sich direkt in der Home-Assistant-App. Fehlt sie auf einem Gerät, schalte das beim
-Empfänger um, dann öffnet sich der Browser.
+Gerät um, dann öffnet sich der Browser.
+
+- **Anwesenheit:** an alle, nur wenn jemand zuhause ist, nur an User zuhause oder nur an User unterwegs.
+  Dafür braucht der User eine Person in Home Assistant. Ohne bekannten Standort wird gesendet.
+- **Beim Heimkommen nachholen:** hebt die Nachricht bis zu 48 Stunden auf.
+- **Ruhezeit:** leise zustellen, normal senden, sammeln und danach zusammengefasst schicken oder nicht senden.
+- **Erinnern:** wiederholt die Nachricht, bis eine Entität den gewünschten Zustand hat oder die
+  Höchstzahl erreicht ist.
+- **Doppelte:** schickt dieselbe Nachricht erst nach der eingestellten Zeit wieder.
+- **Ersetzen:** Eine neue Nachricht ersetzt die alte auf dem Gerät. Mit einer Kennung wie `{sendung}`
+  gilt das auch für verschiedene Nachrichten derselben Automation.
+
+Was aufgehoben ist oder noch erinnert, steht im Verlauf und lässt sich dort verwerfen.
+
+## Ersatzweg
+
+Trägst du beim User einen Ersatzweg ein, geht eine Nachricht an die Home-Assistant-App, wenn Bark auf
+keinem seiner Geräte klappt.
+
+## Sicherung
+
+Unter „Einstellungen“ speicherst du alles in eine Datei und spielst sie wieder ein. Bark-Keys sind nur
+enthalten, wenn du es ankreuzt.
 
 ## Icons
 

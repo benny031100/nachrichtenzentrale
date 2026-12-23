@@ -19,6 +19,7 @@ from homeassistant.util import slugify
 
 from .const import (
     ACTIVE,
+    ANWESEND_JEMAND,
     ATTR_ANRUF,
     ATTR_ANZAHL,
     ATTR_KATEGORIE,
@@ -30,16 +31,22 @@ from .const import (
     ATTR_URL,
     ATTR_WERTE,
     ATTR_WICHTIGKEIT,
+    CONF_ANWESENHEIT,
+    CONF_ERSATZ,
     CONF_KUERZEL,
     CONF_MELDUNGEN,
+    CONF_NUR_ZUHAUSE,
+    CONF_PERSON,
     CONF_RUHE_AKTIV,
     CONF_STANDARD_EMPFAENGER,
+    CONF_USER,
     CONF_WICHTIGKEIT,
     DOMAIN,
     PLATFORMS,
     SERVICE_SENDEN,
     SERVICE_VERLAUF,
     STANDARD_MELDUNG,
+    SUB_EMPFAENGER,
     SUB_KATEGORIE,
     WICHTIGKEITEN,
 )
@@ -144,9 +151,31 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _user_anlegen(hass: HomeAssistant, entry: ZentraleEntry) -> None:
+    """Geräte einem User zuordnen, wenn sie den Namen einer Person tragen."""
+    personen = {
+        (e.name or e.original_name or "").strip(): e.entity_id
+        for e in er.async_get(hass).entities.values()
+        if e.platform == "person"
+    }
+    user = dict(entry.options.get(CONF_USER, {}))
+    for sub in list(subentries(entry, SUB_EMPFAENGER).values()):
+        for name, person in personen.items():
+            if len(name) >= 3 and name.casefold() in sub.title.casefold():
+                kuerzel = slugify(name)
+                user[kuerzel] = {"name": name, CONF_PERSON: person, CONF_ERSATZ: ""}
+                hass.config_entries.async_update_subentry(
+                    entry, sub, data={**sub.data, CONF_USER: kuerzel}
+                )
+                break
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_USER: user}
+    )
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool:
     """Alte Einrichtungen umstellen."""
-    if entry.version > 2:
+    if entry.version > 3:
         return False
     if entry.version == 1:
         # Aus Kategorien werden Nachrichten ohne feste Automation. Aufrufe mit
@@ -170,6 +199,17 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool
         for sub in kategorien.values():
             hass.config_entries.async_remove_subentry(entry, sub.subentry_id)
         hass.config_entries.async_update_entry(entry, version=2)
+    if entry.version == 2:
+        _user_anlegen(hass, entry)
+        meldungen = {}
+        for key, alt in entry.options.get(CONF_MELDUNGEN, {}).items():
+            daten = dict(alt)
+            if daten.pop(CONF_NUR_ZUHAUSE, False):
+                daten[CONF_ANWESENHEIT] = ANWESEND_JEMAND
+            meldungen[key] = {**STANDARD_MELDUNG, **daten}
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_MELDUNGEN: meldungen}, version=3
+        )
     return True
 
 
@@ -191,7 +231,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZentraleEntry) -> bool:
     await zentrale.async_laden()
     entry.runtime_data = zentrale
     zentrale.raeume_auf()
-    for abmelden in zentrale.quellen.async_start():
+    for abmelden in zentrale.async_start():
         entry.async_on_unload(abmelden)
 
     # Entitäten von gelöschten Empfängern aufräumen

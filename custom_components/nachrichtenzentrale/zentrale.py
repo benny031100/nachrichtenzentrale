@@ -4,66 +4,104 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import time
+from dataclasses import asdict, replace
+from datetime import datetime, time, timedelta
+import hashlib
 import logging
 import re
 from typing import Any
+from uuid import uuid4
 
 from aiohttp import ClientError, ClientTimeout
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
-from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import (
+    EVENT_STATE_CHANGED,
+    STATE_HOME,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
     ACTIVE,
+    ANWESEND_EGAL,
+    ANWESEND_JEMAND,
+    ANWESEND_UNTERWEGS,
+    ANWESEND_ZUHAUSE,
     ART_BARK,
+    CONF_ANWESENHEIT,
     CONF_ART,
     CONF_BARK_KEY,
     CONF_BARK_URL,
     CONF_DIENST,
     CONF_EMPFAENGER,
+    CONF_ERINNERN,
+    CONF_ERLEDIGT_ENTITY,
+    CONF_ERSATZ,
+    CONF_ERSETZEN,
     CONF_ICON,
     CONF_IM_BROWSER,
+    CONF_KENNUNG,
     CONF_KUERZEL,
     CONF_LINK,
     CONF_MELDUNGEN,
+    CONF_NACHHOLEN,
     CONF_NACHRICHT,
-    CONF_NUR_ZUHAUSE,
+    CONF_PERSON,
     CONF_PERSONEN,
     CONF_RUHE_AKTIV,
     CONF_RUHE_BIS,
     CONF_RUHE_VON,
     CONF_RUHEZEIT,
+    CONF_SPERRE,
+    CONF_SPERRE_ART,
     CONF_STANDARD_EMPFAENGER,
     CONF_TITEL,
     CONF_TON,
+    CONF_USER,
     CONF_VERLAUF_MAX,
     CONF_WICHTIGKEIT,
     CRITICAL,
     DOMAIN,
+    ERSETZEN_KENNUNG,
+    ERSETZEN_NEIN,
     PASSIVE,
     RUHE_LEISE,
+    RUHE_SAMMELN,
     RUHE_VERWERFEN,
+    SPERRE_INHALT,
     STANDARD_MELDUNG,
     STANDARD_OPTIONEN,
     SUB_EMPFAENGER,
     TIME_SENSITIVE,
+    USER_VORSATZ,
 )
 from .icons import ICON_URL
 from .quellen import ALLGEMEIN, Quelle, Quellen, schluessel
+from .warten import (
+    HEIM,
+    JEMAND,
+    RUHE,
+    Nachricht,
+    Warteliste,
+    erledigt,
+    mit_zeit,
+    zusammenfassung,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 VERSUCHE = 3
 PAUSE = 2
 ZEITLIMIT = 10
+TAKT = timedelta(seconds=30)
 APP_LINK = "homeassistant://navigate"
 KEINE_SEITE = ("/api/", "/local/", "/hacsfiles/")
 PLATZHALTER = re.compile(r"\{(\w+)\}")
@@ -78,23 +116,8 @@ class VersandFehler(Exception):
     """Eine Nachricht konnte einem Empfänger nicht zugestellt werden."""
 
 
-@dataclass(slots=True)
-class Nachricht:
-    """Eine fertig aufbereitete Nachricht."""
-
-    text: str
-    titel: str
-    gruppe: str
-    stufe: str = ACTIVE
-    url: str | None = None
-    ton: str | None = None
-    anruf: bool = False
-    tag: str | None = None
-    icon: str | None = None
-
-
 def verlauf_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-    """Speicher für den Verlauf."""
+    """Speicher für Verlauf, aufgehobene Nachrichten und Erinnerungen."""
     return Store(hass, 1, f"{DOMAIN}.{entry_id}", private=True)
 
 
@@ -114,6 +137,11 @@ def fuelle(vorlage: str, werte: dict[str, Any]) -> str:
     )
 
 
+def _tag(*teile: str) -> str:
+    """Kurze Kennung, unter der ein Gerät eine Nachricht ersetzt."""
+    return hashlib.sha256("/".join(teile).encode()).hexdigest()[:32]
+
+
 class Zentrale:
     """Entscheidet, welche Nachricht wohin geht, und verschickt sie."""
 
@@ -122,31 +150,75 @@ class Zentrale:
         self.hass = hass
         self.entry = entry
         self.quellen = Quellen(hass)
+        self.warteliste = Warteliste()
         self.verlauf: list[dict[str, Any]] = []
+        self._gesperrt: dict[str, datetime] = {}
         self._store = verlauf_store(hass, entry.entry_id)
         self._listener: set[Callable[[], None]] = set()
 
     async def async_laden(self) -> None:
-        """Verlauf laden."""
+        """Gespeicherten Stand laden."""
         if daten := await self._store.async_load():
             # Einträge aus Version 1 nennen noch die Kategorie.
             self.verlauf = [
                 {"name": e.get("kategorie", ""), **e}
                 for e in daten["verlauf"][: self._verlauf_max]
             ]
+            self.warteliste.laden(daten)
 
     async def async_speichern(self) -> None:
-        """Verlauf sofort sichern."""
+        """Stand sofort sichern."""
         await self._store.async_save(self._daten())
 
     @callback
     def _daten(self) -> dict[str, Any]:
-        return {"verlauf": self.verlauf}
+        return {"verlauf": self.verlauf, **self.warteliste.daten()}
+
+    @callback
+    def _geaendert(self) -> None:
+        self._store.async_delay_save(self._daten, 2)
+        self.melden()
+
+    @callback
+    def async_start(self) -> list[CALLBACK_TYPE]:
+        """Uhr, Anwesenheit und Zustände beobachten."""
+
+        @callback
+        def wichtig(daten: Any) -> bool:
+            entity_id = daten["entity_id"]
+            return entity_id.startswith("person.") or self.warteliste.beobachtet(
+                entity_id
+            )
+
+        return [
+            *self.quellen.async_start(),
+            async_track_time_interval(self.hass, self._async_takt, TAKT),
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, self._async_zustand, event_filter=wichtig
+            ),
+        ]
 
     @property
     def empfaenger(self) -> dict[str, ConfigSubentry]:
-        """Alle Empfänger nach Kürzel."""
+        """Alle Geräte nach Kürzel."""
         return subentries(self.entry, SUB_EMPFAENGER)
+
+    @property
+    def user(self) -> dict[str, dict[str, Any]]:
+        """Alle User nach Kürzel."""
+        return self.option(CONF_USER)
+
+    def user_von(self, geraet: ConfigSubentry) -> str | None:
+        """Kürzel des Users, dem ein Gerät gehört."""
+        kuerzel = geraet.data.get(CONF_USER)
+        return kuerzel if kuerzel in self.user else None
+
+    def anzeige(self, geraet: ConfigSubentry) -> str:
+        """Name eines Geräts, wenn nötig mit dem User davor."""
+        user = self.user.get(self.user_von(geraet) or "")
+        if user is None or user["name"].casefold() in geraet.title.casefold():
+            return geraet.title
+        return f"{user['name']} {geraet.title}"
 
     @property
     def _verlauf_max(self) -> int:
@@ -188,7 +260,9 @@ class Zentrale:
         meldungen = {k: v for k, v in self.meldungen.items() if k != key}
         if daten is not None:
             meldungen[key] = daten
+        self.warteliste.vergiss(key)
         self.setze_optionen(**{CONF_MELDUNGEN: meldungen})
+        self._geaendert()
 
     def regeln(self, quelle: Quelle | None, meldung: str | None) -> dict[str, Any]:
         """Was für diese Nachricht gilt."""
@@ -199,8 +273,8 @@ class Zentrale:
 
     @callback
     def raeume_auf(self) -> None:
-        """Gelöschte Empfänger aus allen Einstellungen entfernen."""
-        da = self.empfaenger
+        """Gelöschte Geräte und User aus allen Einstellungen entfernen."""
+        da = {*self.empfaenger, *(f"{USER_VORSATZ}{u}" for u in self.user)}
 
         def rest(liste: list[str] | None) -> list[str] | None:
             return None if liste is None else [e for e in liste if e in da]
@@ -228,18 +302,52 @@ class Zentrale:
             return von <= jetzt < bis
         return jetzt >= von or jetzt < bis
 
+    def _ist_da(self, person: str | None) -> bool | None:
+        """Ist die Person zuhause? None, wenn das niemand weiß."""
+        state = self.hass.states.get(person) if person else None
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return None
+        return state.state == STATE_HOME
+
     def jemand_zuhause(self) -> bool:
         """Ist jemand zuhause? Im Zweifel ja, damit nichts verloren geht."""
         personen = self.option(CONF_PERSONEN) or self.hass.states.async_entity_ids(
             "person"
         )
-        bekannt = [
-            state.state
-            for person in personen
-            if (state := self.hass.states.get(person))
-            and state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+        bekannt = [da for p in personen if (da := self._ist_da(p)) is not None]
+        return not bekannt or any(bekannt)
+
+    def user_zuhause(self, user: str | None) -> bool | None:
+        """Ist dieser User zuhause? None, wenn das niemand weiß."""
+        return self._ist_da(self.user.get(user or "", {}).get(CONF_PERSON))
+
+    def ziele(self, auswahl: list[str] | None) -> list[ConfigSubentry]:
+        """Geräte zu einer Auswahl aus Usern und Geräten, None heißt alle."""
+        return [
+            sub
+            for kuerzel, sub in self.empfaenger.items()
+            if auswahl is None
+            or kuerzel in auswahl
+            or f"{USER_VORSATZ}{self.user_von(sub)}" in auswahl
         ]
-        return not bekannt or STATE_HOME in bekannt
+
+    def _nach_anwesenheit(
+        self, ziele: list[ConfigSubentry], anwesenheit: str
+    ) -> list[ConfigSubentry]:
+        """Geräte, deren User gerade passend da oder weg ist."""
+        if anwesenheit == ANWESEND_JEMAND:
+            return ziele if self.jemand_zuhause() else []
+        if anwesenheit == ANWESEND_EGAL:
+            return ziele
+        falsch = anwesenheit != ANWESEND_ZUHAUSE
+        # Ohne bekannten Standort wird im Zweifel gesendet.
+        return [z for z in ziele if self.user_zuhause(self.user_von(z)) is not falsch]
+
+    def _doppelt(self, key: str, nachricht: Nachricht, regeln: dict[str, Any]) -> str:
+        """Kennung der Sperre, unter der gleiche Nachrichten zählen."""
+        if regeln[CONF_SPERRE_ART] == SPERRE_INHALT:
+            return _tag(key, nachricht.titel, nachricht.text)
+        return key
 
     # ---- Versand --------------------------------------------------------
 
@@ -265,6 +373,8 @@ class Zentrale:
         if regeln is None:
             regeln = self.regeln(quelle, meldung)
         name = quelle.name if quelle else meldung or "Nachrichtenzentrale"
+        quelle_id = quelle.id if quelle else ALLGEMEIN
+        key = schluessel(quelle_id, meldung)
         alle = {**(werte or {}), "titel": titel or "", "nachricht": text}
         fertiger_titel = fuelle(regeln[CONF_TITEL], alle) or titel or name
         nachricht = Nachricht(
@@ -279,46 +389,115 @@ class Zentrale:
             tag=tag or None,
             icon=regeln[CONF_ICON] or None,
         )
-        herkunft = {
-            "schluessel": schluessel(quelle.id if quelle else ALLGEMEIN, meldung),
-            "meldung": meldung,
-        }
+        if regeln[CONF_ERSETZEN] == ERSETZEN_KENNUNG and regeln[CONF_KENNUNG]:
+            # Gilt für alle Nachrichten einer Automation mit derselben Kennung.
+            nachricht.tag = _tag(quelle_id, fuelle(regeln[CONF_KENNUNG], alle))
+        elif regeln[CONF_ERSETZEN] != ERSETZEN_NEIN:
+            nachricht.tag = _tag(key)
+        herkunft = {"schluessel": key, "meldung": meldung}
 
-        if regeln[CONF_NUR_ZUHAUSE] and not self.jemand_zuhause():
+        sperre = self._doppelt(key, nachricht, regeln) if regeln[CONF_SPERRE] else None
+        jetzt = dt_util.utcnow()
+        self._gesperrt = {k: bis for k, bis in self._gesperrt.items() if bis > jetzt}
+        if sperre in self._gesperrt:
             return self._merke(
-                nachricht, "unterdrueckt", grund="niemand_zuhause", herkunft=herkunft
+                nachricht, "unterdrueckt", grund="doppelt", herkunft=herkunft
             )
 
-        # Notfälle kommen immer durch, auch in der Ruhezeit.
-        if nachricht.stufe != CRITICAL and self.ruhezeit_jetzt():
-            if regeln[CONF_RUHEZEIT] == RUHE_VERWERFEN:
-                return self._merke(
-                    nachricht, "unterdrueckt", grund="ruhezeit", herkunft=herkunft
-                )
-            if regeln[CONF_RUHEZEIT] == RUHE_LEISE:
-                nachricht.stufe = PASSIVE
-                nachricht.anruf = False
-
-        gewaehlt = regeln[CONF_EMPFAENGER]
-        if gewaehlt is None:
-            gewaehlt = self.option(CONF_STANDARD_EMPFAENGER)
-        ziele = [
-            sub
-            for kuerzel, sub in self.empfaenger.items()
-            if gewaehlt is None or kuerzel in gewaehlt
-        ]
-        if not ziele:
+        auswahl = regeln[CONF_EMPFAENGER]
+        if auswahl is None:
+            auswahl = self.option(CONF_STANDARD_EMPFAENGER)
+        if not (ziele := self.ziele(auswahl)):
             return self._merke(
                 nachricht, "unterdrueckt", grund="kein_empfaenger", herkunft=herkunft
             )
-        return await self._async_verteilen(nachricht, ziele, herkunft)
+        if regeln[CONF_ERINNERN] and not self._erledigt(regeln):
+            # Ohne Kennung ließe sich die Erinnerung nicht zuordnen.
+            nachricht.tag = nachricht.tag or _tag(key, nachricht.titel, nachricht.text)
+            self.warteliste.erinnere(nachricht, auswahl, regeln, herkunft)
+        if sperre:
+            self._gesperrt[sperre] = jetzt + timedelta(minutes=regeln[CONF_SPERRE])
+        try:
+            return await self._async_nach_regeln(nachricht, ziele, regeln, herkunft)
+        except HomeAssistantError:
+            # Nicht angekommen: Der nächste Versuch darf durch.
+            self._gesperrt.pop(sperre or "", None)
+            raise
+
+    async def _async_nach_regeln(
+        self,
+        nachricht: Nachricht,
+        ziele: list[ConfigSubentry],
+        regeln: dict[str, Any],
+        herkunft: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Anwesenheit und Ruhezeit anwenden, dann verteilen oder aufheben."""
+        anwesenheit = regeln[CONF_ANWESENHEIT]
+        jetzt = self._nach_anwesenheit(ziele, anwesenheit)
+        weg = [z for z in ziele if z not in jetzt]
+        grund = None
+        wartet: list[ConfigSubentry] = []
+
+        def hebe_auf(auf: str, geraete: list[ConfigSubentry]) -> None:
+            self.warteliste.hebe_auf(
+                auf,
+                nachricht,
+                [g.data[CONF_KUERZEL] for g in geraete],
+                regeln,
+                herkunft,
+            )
+            wartet.extend(geraete)
+
+        if weg:
+            unterwegs = anwesenheit == ANWESEND_UNTERWEGS
+            grund = "niemand_unterwegs" if unterwegs else "niemand_zuhause"
+            if regeln[CONF_NACHHOLEN] and not unterwegs:
+                hebe_auf(JEMAND if anwesenheit == ANWESEND_JEMAND else HEIM, weg)
+
+        # Notfälle kommen immer durch, auch in der Ruhezeit.
+        if jetzt and nachricht.stufe != CRITICAL and self.ruhezeit_jetzt():
+            modus = regeln[CONF_RUHEZEIT]
+            if modus in (RUHE_VERWERFEN, RUHE_SAMMELN):
+                grund = "ruhezeit"
+                if modus == RUHE_SAMMELN:
+                    hebe_auf(RUHE, jetzt)
+                jetzt = []
+            elif modus == RUHE_LEISE:
+                nachricht = replace(nachricht, stufe=PASSIVE, anruf=False)
+
+        if jetzt:
+            return await self._async_verteilen(nachricht, jetzt, herkunft, wartet)
+        return self._merke(
+            nachricht,
+            "wartet" if wartet else "unterdrueckt",
+            grund=grund,
+            herkunft=herkunft,
+            wartet=wartet,
+        )
+
+    async def async_direkt(
+        self, nachricht: Nachricht, auswahl: list[str]
+    ) -> dict[str, Any]:
+        """Selbst geschriebene Nachricht ohne Regeln verschicken."""
+        if not (ziele := self.ziele(auswahl)):
+            return self._merke(nachricht, "unterdrueckt", grund="kein_empfaenger")
+        return await self._async_verteilen(nachricht, ziele)
+
+    async def async_erneut(self, eintrag_id: str) -> dict[str, Any] | None:
+        """Nachricht aus dem Verlauf noch einmal verschicken."""
+        for eintrag in self.verlauf:
+            if eintrag.get("id") == eintrag_id and (alt := eintrag.get("erneut")):
+                return await self.async_direkt(
+                    Nachricht(**alt["nachricht"]), alt["ziele"]
+                )
+        return None
 
     async def async_test(self, empfaenger: str) -> dict[str, Any]:
-        """Testnachricht an einen Empfänger, ohne Regeln."""
+        """Testnachricht an ein Gerät, ohne Regeln."""
         sub = self.empfaenger[empfaenger]
         return await self._async_verteilen(
             Nachricht(
-                text=f"{sub.title} ist richtig eingerichtet.",
+                text=f"{self.anzeige(sub)} ist richtig eingerichtet.",
                 titel="Testnachricht",
                 gruppe="Test",
             ),
@@ -330,19 +509,32 @@ class Zentrale:
         nachricht: Nachricht,
         ziele: list[ConfigSubentry],
         herkunft: dict[str, Any] | None = None,
+        wartet: list[ConfigSubentry] | None = None,
     ) -> dict[str, Any]:
         ergebnisse = await asyncio.gather(
             *(self._async_zustellen(nachricht, ziel) for ziel in ziele)
         )
         fehler = {
-            ziel.title: err
+            self.anzeige(ziel): err
             for ziel, err in zip(ziele, ergebnisse, strict=True)
             if err is not None
         }
-        gesendet = [ziel.title for ziel in ziele if ziel.title not in fehler]
+        angekommen = [
+            ziel
+            for ziel, err in zip(ziele, ergebnisse, strict=True)
+            if err is None
+        ]
+        gesendet = [self.anzeige(ziel) for ziel in angekommen]
+        gesendet += await self._async_ersatz(nachricht, ziele, angekommen)
         status = "gesendet" if not fehler else "teilweise" if gesendet else "fehler"
         eintrag = self._merke(
-            nachricht, status, gesendet=gesendet, fehler=fehler, herkunft=herkunft
+            nachricht,
+            status,
+            gesendet=gesendet,
+            fehler=fehler,
+            herkunft=herkunft,
+            ziele=ziele,
+            wartet=wartet,
         )
         for name, err in fehler.items():
             _LOGGER.warning("Zustellung an %s fehlgeschlagen: %s", name, err)
@@ -355,6 +547,32 @@ class Zentrale:
                 },
             )
         return eintrag
+
+    async def _async_ersatz(
+        self,
+        nachricht: Nachricht,
+        ziele: list[ConfigSubentry],
+        angekommen: list[ConfigSubentry],
+    ) -> list[str]:
+        """User, bei denen Bark ganz ausfiel, über die App erreichen."""
+        erreicht = {self.user_von(z) for z in angekommen}
+        gesendet = []
+        for kuerzel in dict.fromkeys(
+            self.user_von(z) for z in ziele if z.data[CONF_ART] == ART_BARK
+        ):
+            user = self.user.get(kuerzel or "")
+            if user is None or kuerzel in erreicht or not user.get(CONF_ERSATZ):
+                continue
+            # Diesen Weg gerade schon vergeblich versucht?
+            if any(z.data.get(CONF_DIENST) == user[CONF_ERSATZ] for z in ziele):
+                continue
+            try:
+                await self._async_app(nachricht, user[CONF_ERSATZ])
+            except Exception as err:  # Darf die anderen nie blockieren.
+                _LOGGER.warning("Ersatzweg für %s fehlgeschlagen: %s", user["name"], err)
+            else:
+                gesendet.append(f"{user['name']} (Ersatzweg)")
+        return gesendet
 
     async def _async_zustellen(
         self, nachricht: Nachricht, ziel: ConfigSubentry
@@ -474,6 +692,130 @@ class Zentrale:
         except HomeAssistantError as err:
             raise VersandFehler(str(err) or type(err).__name__) from err
 
+    # ---- Aufgehobenes und Erinnerungen ----------------------------------
+
+    def _erledigt(self, regeln: dict[str, Any]) -> bool:
+        entity_id = regeln[CONF_ERLEDIGT_ENTITY]
+        return bool(entity_id) and erledigt(regeln, self.hass.states.get(entity_id))
+
+    async def _async_zustand(self, event: Event) -> None:
+        """Jemand kommt heim oder etwas ist erledigt."""
+        entity_id = event.data["entity_id"]
+        for eintrag in list(self.warteliste.erinnerungen):
+            if eintrag["regeln"][CONF_ERLEDIGT_ENTITY] == entity_id and erledigt(
+                eintrag["regeln"], event.data["new_state"]
+            ):
+                self.warteliste.beende(eintrag)
+                self._geaendert()
+        if entity_id.startswith("person."):
+            await self._async_heimgekommen()
+
+    async def _async_takt(self, jetzt: datetime | None = None) -> None:
+        """Regelmäßig nachsehen, was fällig ist. Übersteht so auch Neustarts."""
+        if self.warteliste.verfallen():
+            self._geaendert()
+        await self._async_heimgekommen()
+        if self.warteliste.wartend and not self.ruhezeit_jetzt():
+            await self._async_zusammenfassen()
+        for eintrag in self.warteliste.faellige():
+            await self._async_erinnern(eintrag)
+
+    async def _async_heimgekommen(self) -> None:
+        """Nachrichten nachholen, auf die zuhause gewartet wurde."""
+        if not self.warteliste.wartend:
+            return
+        da = {
+            kuerzel
+            for kuerzel, sub in self.empfaenger.items()
+            if self.user_zuhause(self.user_von(sub))
+        }
+        faellig = self.warteliste.nimm(HEIM, da)
+        # Kurz nach einem Neustart sind Standorte unbekannt, das zählt hier nicht.
+        personen = self.option(CONF_PERSONEN) or self.hass.states.async_entity_ids(
+            "person"
+        )
+        if any(self._ist_da(person) for person in personen):
+            faellig += self.warteliste.nimm(JEMAND)
+        for eintrag in faellig:
+            nachricht = Nachricht(**eintrag["nachricht"])
+            nachricht.text = mit_zeit(nachricht.text, eintrag["erstellt"])
+            if ziele := self.ziele(eintrag["ziele"]):
+                await self._async_still(
+                    self._async_nach_regeln(
+                        nachricht,
+                        ziele,
+                        {**eintrag["regeln"], CONF_ANWESENHEIT: ANWESEND_EGAL},
+                        eintrag["herkunft"],
+                    )
+                )
+
+    async def _async_zusammenfassen(self) -> None:
+        """Gesammelte Nachrichten nach der Ruhezeit gebündelt schicken."""
+        eintraege = self.warteliste.nimm(RUHE)
+        # Geräte mit denselben Nachrichten bekommen dieselbe Zusammenfassung.
+        gruppen: dict[tuple[int, ...], list[str]] = {}
+        for kuerzel in self.empfaenger:
+            if nummern := tuple(
+                i for i, e in enumerate(eintraege) if kuerzel in e["ziele"]
+            ):
+                gruppen.setdefault(nummern, []).append(kuerzel)
+        for nummern, geraete in gruppen.items():
+            teile = [eintraege[i] for i in nummern]
+            await self._async_still(
+                self._async_verteilen(
+                    zusammenfassung(teile),
+                    self.ziele(geraete),
+                    teile[0]["herkunft"] if len(teile) == 1 else None,
+                )
+            )
+
+    async def _async_erinnern(self, eintrag: dict[str, Any]) -> None:
+        """Noch einmal senden, wenn die Sache nicht erledigt ist."""
+        regeln = eintrag["regeln"]
+        if self._erledigt(regeln):
+            self.warteliste.beende(eintrag)
+            self._geaendert()
+            return
+        self.warteliste.verschiebe(eintrag)
+        nachricht = Nachricht(**eintrag["nachricht"])
+        nachricht.titel = f"Erinnerung: {nachricht.titel}"
+        ziele = self._nach_anwesenheit(
+            self.ziele(eintrag["auswahl"]), regeln[CONF_ANWESENHEIT]
+        )
+        stumm = (
+            nachricht.stufe != CRITICAL
+            and self.ruhezeit_jetzt()
+            and regeln[CONF_RUHEZEIT] in (RUHE_VERWERFEN, RUHE_SAMMELN)
+        )
+        if stumm or not ziele:
+            return  # Zählt nicht mit, später neuer Versuch.
+        eintrag["uebrig"] -= 1
+        if eintrag["uebrig"] <= 0:
+            self.warteliste.erinnerungen.remove(eintrag)
+        await self._async_still(
+            self._async_nach_regeln(
+                nachricht,
+                ziele,
+                {**regeln, CONF_ANWESENHEIT: ANWESEND_EGAL},
+                eintrag["herkunft"],
+            )
+        )
+
+    @staticmethod
+    async def _async_still(versand: Any) -> None:
+        """Im Hintergrund senden. Fehler stehen im Verlauf und im Protokoll."""
+        try:
+            await versand
+        except HomeAssistantError:
+            pass
+
+    @callback
+    def verwirf(self, eintrag_id: str) -> bool:
+        """Aufgehobene Nachricht oder Erinnerung von Hand entfernen."""
+        if gefunden := self.warteliste.entferne(eintrag_id):
+            self._geaendert()
+        return gefunden
+
     # ---- Verlauf --------------------------------------------------------
 
     @callback
@@ -486,8 +828,12 @@ class Zentrale:
         gesendet: list[str] | None = None,
         fehler: dict[str, str] | None = None,
         herkunft: dict[str, Any] | None = None,
+        ziele: list[ConfigSubentry] | None = None,
+        wartet: list[ConfigSubentry] | None = None,
     ) -> dict[str, Any]:
+        alle = [*(ziele or []), *(wartet or [])]
         eintrag = {
+            "id": uuid4().hex,
             "zeit": dt_util.now().isoformat(timespec="seconds"),
             "name": nachricht.gruppe,
             **(herkunft or {}),
@@ -497,12 +843,18 @@ class Zentrale:
             "status": status,
             "grund": grund,
             "empfaenger": gesendet or [],
+            "wartet": [self.anzeige(z) for z in wartet or []],
             "fehler": fehler or {},
+            "user": list(dict.fromkeys(u for z in alle if (u := self.user_von(z)))),
         }
+        if alle:
+            eintrag["erneut"] = {
+                "nachricht": asdict(nachricht),
+                "ziele": [z.data[CONF_KUERZEL] for z in alle],
+            }
         self.verlauf.insert(0, eintrag)
         del self.verlauf[self._verlauf_max :]
-        self._store.async_delay_save(self._daten, 10)
-        self.melden()
+        self._geaendert()
         return eintrag
 
 

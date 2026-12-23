@@ -1,7 +1,7 @@
 # Nachrichtenzentrale
 
 Verwaltet alle Benachrichtigungen von Home Assistant an einer Stelle. In einer App mit eigener
-Oberfläche legst du für jede Automation fest, welche Geräte die Nachricht bekommen, mit welcher
+Oberfläche legst du User mit ihren Geräten an und bestimmst für jede Automation, wer die Nachricht bekommt, mit welcher
 Priorität, welchem Icon, welchem Text und was sich beim Antippen öffnet.
 Zustellung über einen eigenen Bark-Server oder die Home-Assistant-App.
 
@@ -24,9 +24,9 @@ App und Integration haben immer dieselbe Version. Aktualisiere beide zusammen.
 ## Einrichten
 
 1. In der Seitenleiste „Nachrichten“ öffnen und die Adresse des Bark-Servers eintragen.
-2. Unter „Empfänger“ jedes Gerät anlegen und „Testen“ drücken.
+2. Unter „User“ die User anlegen, ihre Geräte hinzufügen und „Testen“ drücken.
 
-Ohne App geht das auch unter Einstellungen > Geräte & Dienste > Nachrichtenzentrale.
+Geräte lassen sich auch unter Einstellungen > Geräte & Dienste > Nachrichtenzentrale anlegen.
 
 ## In Automationen benutzen
 
@@ -50,14 +50,22 @@ time_sensitive, critical) und `ton` an. Sie gelten, solange in der App nichts an
 ## Regeln
 
 - Einstellungen in der App gehen vor. Leere Felder übernehmen, was die Automation mitgibt.
-- Nachrichten ohne eigene Geräteauswahl gehen an die Standardgeräte, anfangs an alle.
+- Empfänger sind User mit allen ihren Geräten oder einzelne Geräte. Nachrichten ohne eigene Auswahl
+  gehen an die Standardempfänger, anfangs an alle.
+- Pro Nachricht einstellbar: Anwesenheit der User, Nachholen beim Heimkommen, Verhalten in der Ruhezeit
+  (auch gesammelt danach), Erinnern bis erledigt, Doppelte verhindern, ältere Nachricht ersetzen.
+- Klappt Bark bei einem User auf keinem Gerät, geht die Nachricht an seinen Ersatzweg.
 - Dashboards öffnen sich in der Home-Assistant-App, pro Bark-Gerät auf den Browser umstellbar.
-- "Notfall" ignoriert die Ruhezeit, aber nicht "nur wenn jemand zuhause ist".
-- Personen ohne bekannten Standort zählen bei "zuhause" nicht mit.
-  Hat keine Person einen bekannten Standort, wird gesendet.
+- "Notfall" ignoriert die Ruhezeit, aber nicht die Anwesenheit.
+- Ist nicht bekannt, ob jemand zuhause ist, wird gesendet.
 - Automationen dürfen umbenannt werden, die Einstellungen bleiben. Ändert sich `meldung`, gilt sie als neu.
 - Icons liegen in `config/nachrichtenzentrale/icons` und sind ohne Anmeldung abrufbar,
   weil die Bark-App sie selbst lädt.
+
+## Umstieg auf 2.0
+
+Geräte mit dem Namen einer Person, zum Beispiel „Max iPhone“, bekommen automatisch einen User.
+Alle Einstellungen bleiben erhalten. App und Integration müssen beide Version 2 haben.
 
 ## Umstieg von 1.0
 

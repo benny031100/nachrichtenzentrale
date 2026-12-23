@@ -7,10 +7,11 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 ## Aufbau
 
 - `custom_components/nachrichtenzentrale/zentrale.py`: Regeln, Versand (Bark, Home-Assistant-App), Verlauf
+- `warten.py`: aufgehobene Nachrichten, Zusammenfassung und Erinnerungen
 - `quellen.py`: findet Automationen und Skripte mit der Aktion `senden` und ordnet Aufrufe ihnen zu
 - `icons.py`: Icon-Ordner und Auslieferung ohne Anmeldung (die Bark-App lädt Icons selbst)
 - `websocket_api.py`: Befehle für die App, nur für Administratoren
-- `config_flow.py`: Einrichtung; Empfänger sind Config-Subentries
+- `config_flow.py`: Einrichtung; Geräte sind Config-Subentries (`empfaenger`), User stehen in den Optionen (`user`)
 - `__init__.py`: Aktionen `senden` und `verlauf`, Neuladen, Umstellung alter Daten
 - `entity.py`: Basis und eindeutige IDs; `switch.py`, `sensor.py`, `button.py`: Entitäten
 - `translations/de.json` und `en.json`: immer beide pflegen
@@ -21,10 +22,13 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
 
 ## Regeln, die nicht kaputtgehen dürfen
 
-- `kuerzel` eines Empfängers bleibt nach dem Anlegen gleich. Einstellungen und eindeutige IDs
+- `kuerzel` eines Geräts oder Users bleibt nach dem Anlegen gleich. Einstellungen und eindeutige IDs
   hängen daran. Umbenennen ändert nur den Titel.
 - Einstellungen pro Nachricht stehen in den Optionen (`meldungen`) unter `automation:<id>/<meldung>`
   und lösen kein Neuladen aus. Dieser Schlüssel darf sich nicht ändern.
+- Empfängerlisten enthalten Gerätekürzel oder `user:<kürzel>`, `None` heißt Standardempfänger.
+- Aufgehobene Nachrichten und Erinnerungen liegen im Speicher neben dem Verlauf und überstehen Neustarts.
+- Notfälle kommen auch in der Ruhezeit an. Unbekannter Standort heißt: im Zweifel senden.
 - Einstellungen der App gehen vor, leere Felder übernehmen den Wert der Automation.
 - Der Automations-Editor zeigt nur `meldung` und `werte`. Die übrigen Felder und das alte Feld
   `kategorie` müssen in bestehenden Automationen weiter funktionieren.
@@ -40,7 +44,7 @@ nur die Oberfläche: Nachrichten müssen auch ankommen, wenn die App nicht läuf
    `python -m venv .venv && . .venv/bin/activate && pip install -r requirements_test.txt`
    danach `python scripts/test.py`
 3. Bei Änderungen in `custom_components/` oder `app/` die `version` in `manifest.json` und in
-   `app/config.yaml` auf denselben Wert erhöhen (Fehlerbehebung 1.0.x, neue Funktion 1.x.0).
+   `app/config.yaml` und `app/www/app.js` auf denselben Wert erhöhen (Fehlerbehebung 1.0.x, neue Funktion 1.x.0).
 4. Sind die Tests grün: committen und ohne Rückfrage direkt auf `main` pushen.
    Bei roten Tests nicht pushen.
 5. Mit `gh run watch --exit-status` prüfen, ob alles durchläuft, und das Ergebnis nennen.

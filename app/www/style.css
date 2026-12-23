@@ -106,7 +106,7 @@ dialog .rollen { position: relative; overflow-y: auto; padding: 20px; min-height
 }
 .vorschau div { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .vorschau strong { display: block; }
-summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+summary { cursor: pointer; font-weight: 600; }
 .fehler { color: var(--rot); background: var(--rot-zart); padding: 10px 12px; border-radius: 9px; margin-bottom: 14px; }
 pre { overflow-x: auto; padding: 12px; border-radius: 9px; background: var(--feld); font-size: .875rem; margin: 0 0 12px; }
 #hinweis {
@@ -117,4 +117,20 @@ pre { overflow-x: auto; padding: 12px; border-radius: 9px; background: var(--fel
   dialog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
   dialog form { height: 100%; }
   dialog .rollen { flex: 1; }
+}
+.userwahl { display: grid; gap: 14px; }
+.userzeile { display: grid; gap: 6px; }
+.userzeile .name { font-weight: 600; font-size: .9375rem; }
+.kopfzeile { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.kopfzeile p { margin: 0; }
+.kopfzeile button { flex: none; }
+.umbruch { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rechts { display: grid; gap: 8px; justify-items: end; flex: none; max-width: 45%; }
+.filter { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.filter input { grid-column: 1 / -1; }
+details { border-top: 1px solid var(--rand); }
+details[open] { padding-bottom: 4px; }
+summary { padding: 14px 0; }
+@media (max-width: 600px) {
+  .zeile:has(> .reihe) { flex-wrap: wrap; }
 }

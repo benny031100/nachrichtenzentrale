@@ -1,6 +1,8 @@
+const VERSION = "2.0.0";
 const REITER = {
   nachrichten: "Nachrichten",
-  empfaenger: "Empfänger",
+  schreiben: "Schreiben",
+  empfaenger: "User",
   icons: "Icons",
   verlauf: "Verlauf",
   einstellungen: "Einstellungen",
@@ -35,11 +37,21 @@ const FEHLER = {
   kein_bild: "Diese Datei ist kein Bild.",
   zu_gross: "Das Bild ist zu groß.",
   invalid_format: "Eine Eingabe ist ungültig.",
+  text_leer: "Bitte einen Titel oder Text eingeben.",
 };
 const GRUND = {
   ruhezeit: "Ruhezeit",
   niemand_zuhause: "Niemand zuhause",
+  niemand_unterwegs: "Niemand unterwegs",
+  doppelt: "Doppelt",
   kein_empfaenger: "Kein Empfänger gewählt",
+};
+
+const ANWESENHEIT = {
+  egal: ["Immer", "An alle gewählten Empfänger."],
+  jemand: ["Jemand zuhause", "An alle gewählten Empfänger, sobald irgendwer zuhause ist."],
+  zuhause: ["Nur wer zuhause ist", "Nur an die User, die gerade zuhause sind."],
+  unterwegs: ["Nur wer unterwegs ist", "Nur an die User, die gerade nicht zuhause sind."],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -54,7 +66,7 @@ function el(tag, eigenschaften = {}, ...kinder) {
   for (const [name, wert] of Object.entries(eigenschaften)) {
     if (wert === undefined || wert === null || wert === false) continue;
     if (name.startsWith("on")) knoten.addEventListener(name.slice(2), wert);
-    else if (name in knoten && name !== "list") knoten[name] = wert;
+    else if (name in knoten && name !== "list" && name !== "type") knoten[name] = wert;
     else knoten.setAttribute(name, wert === true ? "" : wert);
   }
   knoten.append(...kinder.flat().filter((k) => k !== null && k !== undefined && k !== false));
@@ -110,6 +122,10 @@ async function lade() {
     else zeigeFehler(err.message);
     return;
   }
+  if (stand.version !== VERSION) {
+    zeigeFehler(`Die App hat Version ${VERSION}, die Integration ${stand.version}. Aktualisiere beide und starte Home Assistant neu. Hilft das nicht, lade diese Seite neu.`);
+    return;
+  }
   zeige();
 }
 
@@ -162,7 +178,7 @@ function zeige() {
       onclick: () => { reiter = id; zeige(); lade(); },
     }, name)));
   $("reiter").querySelector("[aria-selected=true]").scrollIntoView({ block: "nearest", inline: "nearest" });
-  const seiten = { nachrichten, empfaenger, icons, verlauf, einstellungen };
+  const seiten = { nachrichten, schreiben, empfaenger, icons, verlauf, einstellungen };
   $("inhalt").replaceChildren(...seiten[reiter]().filter(Boolean));
 }
 
@@ -175,10 +191,50 @@ const karte = (titel, extra, ...inhalt) => el("section", { className: "karte" },
   el("div", { className: "kopf" }, el("h2", {}, titel), extra), ...inhalt);
 const istVorlage = (text) => /\{\{|\{%/.test(text);
 
-function geraete(kuerzel) {
-  const wirksam = kuerzel ?? stand.optionen.standard_empfaenger;
-  if (wirksam === null) return "Alle Geräte";
-  return stand.empfaenger.filter((e) => wirksam.includes(e.kuerzel)).map((e) => e.name).join(", ");
+const geraeteVon = (user) => stand.empfaenger.filter((g) => g.user === user);
+const hatEmpfaenger = (auswahl) => auswahl === null ? stand.empfaenger.length > 0
+  : stand.empfaenger.some((g) => auswahl.includes(g.kuerzel) || auswahl.includes(`user:${g.user}`));
+
+/** Auswahl in Worten: User mit Namen, einzelne Geräte mit Gerätenamen. */
+function empfaengerText(auswahl) {
+  const wirksam = auswahl ?? stand.optionen.standard_empfaenger;
+  if (wirksam === null) return "Alle";
+  return [
+    ...stand.user.filter((u) => wirksam.includes(`user:${u.kuerzel}`)).map((u) => u.name),
+    ...stand.empfaenger.filter((g) => wirksam.includes(g.kuerzel) && !wirksam.includes(`user:${g.user}`)).map((g) => g.anzeige),
+  ].join(", ");
+}
+
+/** User ganz oder einzelne Geräte auswählen. */
+function empfaengerWahl(start) {
+  const gewaehlt = new Set(start ?? []);
+  const knoten = el("div", { className: "userwahl" });
+  const schalter = (wert, text) => el("label", {},
+    el("input", {
+      type: "checkbox", value: wert, checked: gewaehlt.has(wert),
+      onchange: (ev) => {
+        ev.target.checked ? gewaehlt.add(wert) : gewaehlt.delete(wert);
+        if (wert.startsWith("user:")) {
+          geraeteVon(wert.slice(5)).forEach((g) => gewaehlt.delete(g.kuerzel));
+          zeichne();
+          knoten.querySelector(`input[value="${wert}"]`).focus();
+        }
+      },
+    }), text);
+  const zeile = (name, chips) => el("div", { className: "userzeile", role: "group", "aria-label": name },
+    el("span", { className: "name" }, name), el("div", { className: "wahl" }, chips));
+  function zeichne() {
+    const ohne = geraeteVon(null);
+    knoten.replaceChildren(
+      ...stand.user.map((u) => zeile(u.name, [
+        schalter(`user:${u.kuerzel}`, "Alle Geräte"),
+        ...(gewaehlt.has(`user:${u.kuerzel}`) ? [] : geraeteVon(u.kuerzel).map((g) => schalter(g.kuerzel, g.name))),
+      ])),
+      ...(ohne.length ? [zeile(stand.user.length ? "Ohne User" : "Geräte", ohne.map((g) => schalter(g.kuerzel, g.name)))] : []));
+    if (!knoten.children.length) knoten.append(el("span", { className: "leise" }, "Noch keine Geräte angelegt."));
+  }
+  zeichne();
+  return { knoten, wert: () => [...gewaehlt] };
 }
 
 /* ---- Nachrichten ---- */
@@ -210,8 +266,8 @@ function nachrichten() {
 
 function leereGeraete() {
   return karte("Noch keine Geräte", null, el("div", { className: "innen" },
-    el("p", {}, "Leg zuerst die Geräte an, die Nachrichten bekommen sollen."),
-    el("button", { className: "wichtig", onclick: () => { reiter = "empfaenger"; zeige(); empfaengerDialog(); } }, "Gerät hinzufügen")));
+    el("p", {}, "Leg zuerst einen User an und füge seine Geräte hinzu."),
+    el("button", { className: "wichtig", onclick: () => { reiter = "empfaenger"; zeige(); userDialog(); } }, "User anlegen")));
 }
 
 function anleitung() {
@@ -225,7 +281,7 @@ function anleitung() {
 function nachrichtZeile(m) {
   const e = m.einstellungen;
   const aus = m.aufrufe[0] ?? {};
-  const an = geraete(e.empfaenger);
+  const an = hatEmpfaenger(e.empfaenger ?? stand.optionen.standard_empfaenger) && empfaengerText(e.empfaenger);
   const prio = e.wichtigkeit || (aus.wichtigkeit in PRIO ? aus.wichtigkeit : "active");
   const link = e.url || aus.url;
   return el("button", { className: "zeile", onclick: () => nachrichtDialog(m) },
@@ -236,6 +292,8 @@ function nachrichtZeile(m) {
         el("span", { className: `marke ${an ? "" : "warnung"}` }, an || "Kein Gerät"),
         el("span", { className: "marke" }, PRIO[prio]),
         link && el("span", { className: "marke" }, link.startsWith("/") ? "Dashboard" : "Link"),
+        e.anwesenheit !== "egal" && el("span", { className: "marke" }, ANWESENHEIT[e.anwesenheit][0]),
+        e.erinnern > 0 && el("span", { className: "marke" }, "Erinnert"),
         !m.eingestellt && el("span", { className: "marke" }, "Noch nicht angepasst"))));
 }
 
@@ -247,6 +305,61 @@ function auswahl(name, optionen, gewaehlt, beiAenderung, mehrfach = false) {
         checked: mehrfach ? gewaehlt.includes(wert) : gewaehlt === wert,
         onchange: beiAenderung,
       }), text)));
+}
+
+const auswahlFeld = (id, optionen, gewaehlt) => el("select", { id },
+  Object.entries(optionen).map(([wert, text]) => el("option", { value: wert, selected: wert === gewaehlt }, text)));
+const zahl = (id, wert, min, max) => el("input", { id, type: "number", inputMode: "numeric", min, max, value: wert });
+
+/** Knöpfe, die Platzhalter in ein Textfeld einfügen. */
+function platzhalter(werte, ziel, danach = () => {}) {
+  if (!werte.length) return null;
+  return el("div", { className: "feld" },
+    el("span", { className: "leise klein" }, "Platzhalter einfügen:"),
+    el("div", { className: "reihe" }, [...new Set(werte)].map((wort) => el("button", {
+      type: "button",
+      onclick: () => {
+        const f = ziel();
+        f.setRangeText(`{${wort}}`, f.selectionStart, f.selectionEnd, "end");
+        f.focus();
+        danach();
+      },
+    }, `{${wort}}`))));
+}
+
+/** „Erledigt, wenn“: Entität suchen und Zustand wählen. */
+function zustandFeld(e) {
+  const jetzt = el("span", { className: "leise klein" });
+  const treffer = el("datalist", { id: "l-entity" });
+  const zustaende = el("datalist", { id: "l-zustand" });
+  let bekannt = [];
+  let warten;
+  const zeige = () => {
+    const t = bekannt.find((x) => x.entity_id === entity.value.trim());
+    jetzt.textContent = t ? `${t.name}, zurzeit: ${t.zustand}` : "Ohne Entität wird bis zur Höchstzahl erinnert.";
+    zustaende.replaceChildren(...(t ? [...new Set([t.zustand, ...t.zustaende])] : []).map((z) => el("option", { value: z })));
+  };
+  const suche = async () => {
+    const text = entity.value.trim();
+    try { bekannt = text ? await rufe("entitaeten", { suche: text }) : []; } catch { bekannt = []; }
+    if (entity.value.trim() !== text) return;
+    treffer.replaceChildren(...bekannt.map((x) => el("option", { value: x.entity_id }, x.name)));
+    zeige();
+  };
+  const entity = el("input", {
+    id: "f-entity", value: e.erledigt_entity, list: "l-entity", autocomplete: "off", spellcheck: false, placeholder: "Name oder Entität suchen",
+    oninput: () => { zeige(); clearTimeout(warten); warten = setTimeout(suche, 250); },
+  });
+  const ist = auswahl("erledigtist", [["ja", "ist"], ["nein", "ist nicht mehr"]], e.erledigt_ist ? "ja" : "nein", null);
+  const zustand = el("input", { id: "f-zustand", value: e.erledigt_zustand, list: "l-zustand", autocomplete: "off", placeholder: "Zustand, z. B. on" });
+  if (e.erledigt_entity) suche(); else zeige();
+  return {
+    knoten: el("div", {}, feld("Erledigt, wenn", "f-entity", entity, treffer, jetzt), feld("Zustand", "f-zustand", ist, zustand, zustaende)),
+    wert: () => ({
+      erledigt_entity: entity.value.trim(), erledigt_zustand: zustand.value.trim(),
+      erledigt_ist: ist.querySelector(":checked").value === "ja",
+    }),
+  };
 }
 
 const feld = (name, id, ...inhalt) => el("div", { className: "feld" },
@@ -319,18 +432,13 @@ function nachrichtDialog(m) {
   }
 
   // Empfänger
-  const geraeteListe = auswahl("geraet", stand.empfaenger.map((x) => [x.kuerzel, x.name]), e.empfaenger ?? [], () => {
-    e.empfaenger = [...geraeteListe.querySelectorAll(":checked")].map((x) => x.value);
-  }, true);
-  geraeteListe.hidden = e.empfaenger === null;
+  let standard = e.empfaenger === null;
+  const wahl = empfaengerWahl(e.empfaenger);
+  wahl.knoten.hidden = standard;
   const empfaengerArt = auswahl("empfaengerart",
-    [["standard", `Standard (${geraete(null) || "niemand"})`], ["eigene", "Selbst wählen"]],
-    e.empfaenger === null ? "standard" : "eigene",
-    (ev) => {
-      const eigene = ev.target.value === "eigene";
-      e.empfaenger = eigene ? [...geraeteListe.querySelectorAll(":checked")].map((x) => x.value) : null;
-      geraeteListe.hidden = !eigene;
-    });
+    [["standard", `Standard (${empfaengerText(null) || "niemand"})`], ["eigene", "Selbst wählen"]],
+    standard ? "standard" : "eigene",
+    (ev) => { standard = ev.target.value === "standard"; wahl.knoten.hidden = standard; });
 
   // Priorität
   const prioText = el("span", { className: "leise klein" });
@@ -343,60 +451,90 @@ function nachrichtDialog(m) {
     (ev) => { e.wichtigkeit = ev.target.value || null; setzePrio(); });
   setzePrio();
 
-  // Icon
-  const iconListe = el("div", { className: "icons" });
-  function zeichneIcons() {
-    iconListe.replaceChildren(
-      el("button", { type: "button", "aria-pressed": String(!e.icon), onclick: () => waehleIcon("") }, "Keins"),
-      ...stand.icons.map((datei) => el("button", {
-        type: "button", title: iconName(datei), "aria-label": iconName(datei),
-        "aria-pressed": String(e.icon === datei), onclick: () => waehleIcon(datei),
-      }, el("img", { src: iconUrl(datei), alt: "", loading: "lazy" }))));
-  }
-  function waehleIcon(datei) { e.icon = datei; zeichneIcons(); zeichne(); }
-  zeichneIcons();
+  const iconWahl = iconFeld(e.icon, (datei) => { e.icon = datei; zeichne(); });
 
   // Link
   const link = linkFeld(e.url, aus.url);
 
-  const ruhe = el("select", { id: "f-ruhe" },
-    [["leise", "Leise zustellen"], ["normal", "Ganz normal senden"], ["verwerfen", "Nicht senden, nur im Verlauf merken"]]
-      .map(([wert, text]) => el("option", { value: wert, selected: wert === e.ruhezeit }, text)));
-  const zuhause = el("input", { type: "checkbox", checked: e.nur_zuhause });
+  const ruhe = auswahlFeld("f-ruhe", {
+    leise: "Leise zustellen", normal: "Ganz normal senden",
+    sammeln: "Sammeln und danach zusammengefasst schicken", verwerfen: "Nicht senden, nur im Verlauf merken",
+  }, e.ruhezeit);
   const ton = el("input", { id: "f-ton", value: e.ton, placeholder: "z. B. bell oder alarm" });
 
+  // Anwesenheit
+  const nachholen = el("input", { type: "checkbox", checked: e.nachholen });
+  const nachholenZeile = el("label", { className: "haken" }, nachholen, "Beim Heimkommen nachholen");
+  const nachholenText = el("span", { className: "leise klein" }, "Wer nicht zuhause ist, bekommt die Nachricht bei der Rückkehr, höchstens 48 Stunden später.");
+  const anwesendText = el("span", { className: "leise klein" });
+  const ohnePerson = stand.user.filter((u) => !u.person).map((u) => u.name);
+  const setzeAnwesend = () => {
+    const proUser = ["zuhause", "unterwegs"].includes(e.anwesenheit);
+    anwesendText.textContent = ANWESENHEIT[e.anwesenheit][1]
+      + (proUser && ohnePerson.length ? ` Ohne verknüpfte Person immer dabei: ${ohnePerson.join(", ")}.` : "");
+    nachholenZeile.hidden = nachholenText.hidden = !["jemand", "zuhause"].includes(e.anwesenheit);
+  };
+  const anwesend = auswahl("anwesenheit", Object.entries(ANWESENHEIT).map(([k, [t]]) => [k, t]), e.anwesenheit,
+    (ev) => { e.anwesenheit = ev.target.value; setzeAnwesend(); });
+  setzeAnwesend();
+
+  // Doppelte
+  const sperre = zahl("f-sperre", e.sperre, 0, 10080);
+  const sperreArt = auswahlFeld("f-sperreart", {
+    inhalt: "Nur bei gleichem Titel und Text", alle: "Auch wenn sich der Text unterscheidet",
+  }, e.sperre_art);
+
+  // Ersetzen
+  const kennung = el("input", { id: "f-kennung", value: e.kennung, placeholder: "z. B. {sendung}" });
+  const kennungFeld = feld("Kennung", "f-kennung", kennung,
+    el("span", { className: "leise klein" }, "Nachrichten dieser Automation mit gleicher Kennung ersetzen sich gegenseitig, auch wenn es verschiedene sind."),
+    platzhalter(m.aufrufe.flatMap((a) => a.werte), () => kennung));
+  kennungFeld.hidden = e.ersetzen !== "kennung";
+  const ersetzen = auswahl("ersetzen", [["nein", "Nein"], ["nachricht", "Diese Nachricht"], ["kennung", "Nach Kennung"]], e.ersetzen,
+    (ev) => { e.ersetzen = ev.target.value; kennungFeld.hidden = e.ersetzen !== "kennung"; });
+
+  // Erinnern
+  const erinnern = zahl("f-erinnern", e.erinnern || 15, 1, 10080);
+  const erinnernMax = zahl("f-erinnernmax", e.erinnern_max, 1, 50);
+  const fertig = zustandFeld(e);
+  let erinnert = e.erinnern > 0;
+  const erinnernBlock = el("div", {}, feld("Alle … Minuten", "f-erinnern", erinnern),
+    feld("Höchstens … Mal", "f-erinnernmax", erinnernMax), fertig.knoten);
+  erinnernBlock.hidden = !erinnert;
+  const erinnernAn = el("input", { type: "checkbox", checked: erinnert, onchange: (ev) => { erinnert = ev.target.checked; erinnernBlock.hidden = !erinnert; } });
+
   const daten = () => ({
-    empfaenger: e.empfaenger, wichtigkeit: e.wichtigkeit, icon: e.icon,
+    empfaenger: standard ? null : wahl.wert(), wichtigkeit: e.wichtigkeit, icon: e.icon,
     titel: titelFeld.value.trim(), nachricht: textFeld.value.trim(), url: link.wert(),
-    ruhezeit: ruhe.value, nur_zuhause: zuhause.checked, ton: ton.value.trim(),
+    ruhezeit: ruhe.value, ton: ton.value.trim(), anwesenheit: e.anwesenheit, nachholen: nachholen.checked,
+    sperre: Number(sperre.value) || 0, sperre_art: sperreArt.value,
+    ersetzen: e.ersetzen, kennung: kennung.value.trim(),
+    erinnern: erinnert ? Number(erinnern.value) || 0 : 0, erinnern_max: Number(erinnernMax.value) || 1, ...fertig.wert(),
     name: m.name, meldung: m.meldung,
   });
 
   zeichne();
   oeffne(name, el("div", {},
     vorschau,
-    feld("Geräte", null, stand.empfaenger.length ? empfaengerArt : el("span", { className: "leise" }, "Noch keine Geräte angelegt."), geraeteListe),
+    feld("Empfänger", null, empfaengerArt, wahl.knoten),
     feld("Priorität", null, prio, prioText),
-    feld("Icon", null, iconListe, hochladen((datei) => waehleIcon(datei)),
+    feld("Icon", null, iconWahl,
       !stand.icon_adresse && el("span", { className: "leise klein" }, "Home Assistant kennt seine eigene Adresse nicht, deshalb kommen Icons nicht an. Trag sie unter Einstellungen > System > Netzwerk ein.")),
     feld("Titel", "f-titel", titelFeld),
     feld("Text", "f-text", textFeld,
       (aus.titel || aus.nachricht) && el("span", { className: "leise klein" }, "Leere Felder übernehmen den Text der Automation."),
-      werte.length > 0 && el("span", { className: "leise klein" }, "Platzhalter einfügen:"),
-      werte.length > 0 && el("div", { className: "reihe" }, werte.map((wort) => el("button", {
-        type: "button",
-        onclick: () => {
-          zuletzt.setRangeText(`{${wort}}`, zuletzt.selectionStart, zuletzt.selectionEnd, "end");
-          zuletzt.focus();
-          zeichne();
-        },
-      }, `{${wort}}`))),
+      platzhalter(werte, () => zuletzt, zeichne),
       mehrere && el("span", { className: "leise klein" }, `Diese Automation sendet hier ${m.aufrufe.length} Nachrichten ohne eigenen Namen. Alle benutzen diese Einstellungen. Gib ihnen in der Automation unter „meldung“ verschiedene Namen, um sie zu trennen.`)),
     feld("Beim Antippen öffnen", null, link.knoten),
-    el("details", {}, el("summary", {}, "Weitere Einstellungen"),
-      feld("In der Ruhezeit", "f-ruhe", ruhe),
-      el("label", { className: "haken" }, zuhause, "Nur senden, wenn jemand zuhause ist"),
-      feld("Bark-Ton", "f-ton", ton)),
+    feld("Anwesenheit", null, anwesend, anwesendText, nachholenZeile, nachholenText),
+    feld("In der Ruhezeit", "f-ruhe", ruhe),
+    el("details", { open: erinnert }, el("summary", {}, "Erinnern, bis es erledigt ist"),
+      el("label", { className: "haken" }, erinnernAn, "Erinnerungen schicken"), erinnernBlock),
+    el("details", { open: e.sperre > 0 || e.ersetzen !== "nein" }, el("summary", {}, "Doppelte und ältere Nachrichten"),
+      feld("Gleiche Nachricht frühestens nach … Minuten wieder", "f-sperre", sperre, el("span", { className: "leise klein" }, "0 heißt: immer senden.")),
+      feld("Was als gleich zählt", "f-sperreart", sperreArt),
+      feld("Ältere Nachricht auf dem Gerät ersetzen", null, ersetzen), kennungFeld),
+    el("details", { open: Boolean(e.ton) }, el("summary", {}, "Ton"), feld("Bark-Ton", "f-ton", ton)),
   ), [
     el("button", {
       type: "button",
@@ -427,8 +565,25 @@ function nachrichtDialog(m) {
 
 function ergebnisText(r) {
   if (r.status === "unterdrueckt") return `Nicht gesendet: ${GRUND[r.grund] ?? r.grund}.`;
+  if (r.status === "wartet") return `Aufgehoben für ${r.wartet.join(", ")}.`;
   const fehler = Object.entries(r.fehler).map(([name, grund]) => `${name}: ${grund}`).join("; ");
   return fehler ? `Teilweise gesendet. ${fehler}` : `Gesendet an ${r.empfaenger.join(", ")}.`;
+}
+
+function iconFeld(start, gewaehlt) {
+  let icon = start;
+  const liste = el("div", { className: "icons" });
+  const waehle = (datei) => { icon = datei; zeichne(); gewaehlt(datei); };
+  function zeichne() {
+    liste.replaceChildren(
+      el("button", { type: "button", "aria-pressed": String(!icon), onclick: () => waehle("") }, "Keins"),
+      ...stand.icons.map((datei) => el("button", {
+        type: "button", title: iconName(datei), "aria-label": iconName(datei),
+        "aria-pressed": String(icon === datei), onclick: () => waehle(datei),
+      }, el("img", { src: iconUrl(datei), alt: "", loading: "lazy" }))));
+  }
+  zeichne();
+  return el("div", { className: "feld" }, liste, hochladen(waehle));
 }
 
 function linkFeld(url, ausAutomation) {
@@ -551,75 +706,259 @@ function icons() {
       : el("p", {}, "Noch keine Icons vorhanden.")))];
 }
 
-/* ---- Empfänger ---- */
+/* ---- Schreiben ---- */
 
-function empfaenger() {
-  return [karte("Empfänger",
-    el("button", { className: "wichtig", onclick: () => empfaengerDialog() }, "Hinzufügen"),
-    !stand.empfaenger.length && el("p", { className: "innen" }, "Noch keine Geräte angelegt."),
-    ...stand.empfaenger.map((e) => el("div", { className: "zeile" },
-      el("span", { className: "mitte" },
-        el("span", { className: "titel" }, e.name),
-        el("span", { className: "leise klein" }, e.art === "bark" ? `Bark, Key endet auf ${e.key_ende}` : `Home-Assistant-App, ${e.dienst}`)),
-      el("span", { className: "reihe" },
-        el("button", {
-          onclick: (ev) => mache(ev.target, async () => hinweis(ergebnisText(await rufe("empfaenger_testen", { kuerzel: e.kuerzel })))),
-        }, "Testen"),
-        el("button", { onclick: () => empfaengerDialog(e) }, "Bearbeiten")))))];
+function schreiben() {
+  if (!stand.empfaenger.length) return [leereGeraete()];
+  const wahl = empfaengerWahl([]);
+  const titel = el("input", { id: "w-titel", placeholder: "Nachricht" });
+  const text = el("textarea", { id: "w-text", placeholder: "z. B. Essen ist fertig" });
+  let icon = "";
+  let prio = "active";
+  const erklaerung = el("span", { className: "leise klein" }, PRIO_ERKLAERUNG[prio]);
+  const link = linkFeld("", "");
+  const knopf = el("button", { className: "wichtig" }, "Senden");
+  return [karte("Nachricht schreiben", null, el("form", {
+    className: "innen", noValidate: true,
+    onsubmit: (ev) => {
+      ev.preventDefault();
+      mache(knopf, async () => {
+        if (!wahl.wert().length) throw new Error("Bitte mindestens einen Empfänger wählen.");
+        const r = await rufe("schreiben", {
+          empfaenger: wahl.wert(), titel: titel.value, nachricht: text.value, wichtigkeit: prio, icon, url: link.wert(),
+        });
+        text.value = titel.value = "";
+        hinweis(ergebnisText(r));
+      });
+    },
+  },
+    feld("An", null, wahl.knoten),
+    feld("Titel", "w-titel", titel),
+    feld("Text", "w-text", text),
+    feld("Priorität", null, auswahl("wprio", Object.entries(PRIO), prio, (ev) => { prio = ev.target.value; erklaerung.textContent = PRIO_ERKLAERUNG[prio]; }), erklaerung),
+    el("details", {}, el("summary", {}, "Icon und Link"),
+      feld("Icon", null, iconFeld("", (datei) => { icon = datei; })),
+      feld("Beim Antippen öffnen", null, link.knoten)),
+    knopf))];
 }
 
-function empfaengerDialog(alt) {
-  let art = alt?.art ?? (stand.bark_url || !stand.dienste.length ? "bark" : "app");
-  const name = el("input", { id: "e-name", value: alt?.name ?? "", placeholder: "z. B. Max iPhone", autocomplete: "off" });
-  const key = el("input", { id: "e-key", autocomplete: "off", spellcheck: false, placeholder: alt ? `Unverändert (endet auf ${alt.key_ende})` : "" });
-  const dienst = el("select", { id: "e-dienst" }, stand.dienste.map((d) =>
-    el("option", { value: d, selected: d === alt?.dienst }, d.replace("notify.mobile_app_", "").replaceAll("_", " "))));
-  const barkFeld = feld("Bark-Key", "e-key", key, el("span", { className: "leise klein" }, "Steht in der Bark-App in der Adresse hinter dem Servernamen."),
-    !stand.bark_url && el("span", { className: "leise klein" }, FEHLER.kein_bark_server));
-  const appFeld = feld("Gerät", "e-dienst", stand.dienste.length ? dienst : el("span", { className: "leise" }, "Kein Gerät mit der Home-Assistant-App gefunden."));
-  const inApp = el("input", { type: "checkbox", checked: !alt?.im_browser });
-  const linkFeld = el("div", { className: "feld" },
-    el("label", { className: "haken" }, inApp, "Dashboards in der Home-Assistant-App öffnen"),
-    el("span", { className: "leise klein" }, "Nur ausschalten, wenn die Home-Assistant-App auf diesem Gerät fehlt. Dann öffnet sich der Browser."));
-  const zeichne = () => { barkFeld.hidden = linkFeld.hidden = art !== "bark"; appFeld.hidden = art !== "app"; };
-  zeichne();
-  oeffne(alt ? alt.name : "Gerät hinzufügen", el("div", {},
-    !alt && feld("Zustellung über", null, auswahl("art", [["bark", "Bark"], ["app", "Home-Assistant-App"]], art, (ev) => { art = ev.target.value; zeichne(); })),
-    feld("Name", "e-name", name), barkFeld, linkFeld, appFeld,
+/* ---- User ---- */
+
+function empfaenger() {
+  const geraet = (g) => el("div", { className: "zeile" },
+    el("span", { className: "mitte" },
+      el("span", { className: "titel" }, g.name),
+      el("span", { className: "leise klein" }, g.art === "bark" ? `Bark, Key endet auf ${g.key_ende}` : `Home-Assistant-App, ${g.dienst.replace("notify.mobile_app_", "")}`)),
+    el("span", { className: "reihe" },
+      el("button", {
+        "aria-label": `${g.anzeige} testen`,
+        onclick: (ev) => mache(ev.target, async () => hinweis(ergebnisText(await rufe("empfaenger_testen", { kuerzel: g.kuerzel })))),
+      }, "Testen"),
+      el("button", { "aria-label": `${g.anzeige} bearbeiten`, onclick: () => geraetDialog(g) }, "Bearbeiten")));
+  const ohne = geraeteVon(null);
+  return [
+    el("div", { className: "kopfzeile" },
+      el("p", { className: "leise" }, "Jeder User hat seine eigenen Geräte. Nachrichten gehen an den User oder an einzelne Geräte."),
+      el("button", { className: "wichtig", onclick: () => userDialog() }, "User anlegen")),
+    ...stand.user.map((u) => karte(u.name,
+      el("span", { className: "reihe" },
+        u.zuhause !== null && el("span", { className: `marke ${u.zuhause ? "gut" : ""}` }, u.zuhause ? "Zuhause" : "Unterwegs"),
+        el("button", { "aria-label": `${u.name} bearbeiten`, onclick: () => userDialog(u) }, "Bearbeiten")),
+      ...geraeteVon(u.kuerzel).map(geraet),
+      el("div", { className: "zeile" }, el("button", { onclick: () => geraetDialog(null, u.kuerzel) }, "Gerät hinzufügen")))),
+    ohne.length > 0 && karte("Ohne User", null,
+      el("p", { className: "innen leise klein" }, "Öffne ein Gerät und ordne es einem User zu."), ...ohne.map(geraet)),
+    !stand.user.length && !ohne.length && karte("Noch keine User", null, el("p", { className: "innen" }, "Leg den ersten User an, danach fügst du seine Geräte hinzu.")),
+  ];
+}
+
+const appName = (dienst) => dienst.replace("notify.mobile_app_", "").replaceAll("_", " ");
+
+function userDialog(alt) {
+  const name = el("input", { id: "u-name", value: alt?.name ?? "", placeholder: "z. B. Max", autocomplete: "off" });
+  const person = auswahlFeld("u-person", { "": "Keine", ...Object.fromEntries(stand.personen.map((p) => [p.entity_id, p.name])) }, alt?.person ?? "");
+  const dienste = [...new Set([...stand.dienste, ...(alt?.ersatz ? [alt.ersatz] : [])])];
+  const ersatz = auswahlFeld("u-ersatz", { "": "Keiner", ...Object.fromEntries(dienste.map((d) => [d, appName(d)])) }, alt?.ersatz ?? "");
+  person.addEventListener("change", () => { if (!name.value && person.value) name.value = person.selectedOptions[0].text; });
+  oeffne(alt ? alt.name : "User anlegen", el("div", {},
+    feld("Name", "u-name", name),
+    feld("Person in Home Assistant", "u-person", person,
+      el("span", { className: "leise klein" }, "Damit weiß die Nachrichtenzentrale, ob der User zuhause ist.")),
+    feld("Ersatzweg", "u-ersatz", ersatz,
+      el("span", { className: "leise klein" }, "Schlägt Bark auf allen Geräten fehl, geht die Nachricht an die Home-Assistant-App auf diesem Gerät.")),
   ), [
     alt && el("button", {
       type: "button", className: "weg",
       onclick: (ev) => mache(ev.target, async () => {
-        if (!confirm(`„${alt.name}“ löschen? Das Gerät bekommt dann keine Nachrichten mehr.`)) return;
+        if (!confirm(`User „${alt.name}“ löschen? Die Geräte bleiben ohne User erhalten.`)) return;
+        await rufe("user_loeschen", { kuerzel: alt.kuerzel });
+        dialog.close();
+        await lade();
+      }),
+    }, "Löschen"),
+  ], () => rufe("user_speichern", { ...(alt && { kuerzel: alt.kuerzel }), name: name.value, person: person.value, ersatz: ersatz.value }));
+}
+
+function geraetDialog(alt, fuerUser = null) {
+  let art = alt?.art ?? (stand.bark_url || !stand.dienste.length ? "bark" : "app");
+  const user = auswahlFeld("e-user", { "": "Ohne User", ...Object.fromEntries(stand.user.map((u) => [u.kuerzel, u.name])) }, alt ? alt.user ?? "" : fuerUser ?? "");
+  const name = el("input", { id: "e-name", value: alt?.name ?? "", placeholder: "z. B. iPhone", autocomplete: "off" });
+  const key = el("input", { id: "e-key", autocomplete: "off", spellcheck: false, placeholder: alt ? `Unverändert (endet auf ${alt.key_ende})` : "" });
+  const dienst = auswahlFeld("e-dienst", Object.fromEntries(stand.dienste.map((d) => [d, appName(d)])), alt?.dienst);
+  const inApp = el("input", { type: "checkbox", checked: !alt?.im_browser });
+  const barkFeld = el("div", {},
+    feld("Bark-Key", "e-key", key, el("span", { className: "leise klein" }, "Steht in der Bark-App in der Adresse hinter dem Servernamen."),
+      !stand.bark_url && el("span", { className: "leise klein" }, FEHLER.kein_bark_server)),
+    el("div", { className: "feld" },
+      el("label", { className: "haken" }, inApp, "Dashboards in der Home-Assistant-App öffnen"),
+      el("span", { className: "leise klein" }, "Nur ausschalten, wenn die Home-Assistant-App auf diesem Gerät fehlt. Dann öffnet sich der Browser.")));
+  const appFeld = feld("Gerät", "e-dienst", stand.dienste.length ? dienst : el("span", { className: "leise" }, "Kein Gerät mit der Home-Assistant-App gefunden."));
+  const zeichne = () => { barkFeld.hidden = art !== "bark"; appFeld.hidden = art !== "app"; };
+  zeichne();
+  oeffne(alt ? alt.anzeige : "Gerät hinzufügen", el("div", {},
+    feld("User", "e-user", user),
+    !alt && feld("Zustellung über", null, auswahl("art", [["bark", "Bark"], ["app", "Home-Assistant-App"]], art, (ev) => { art = ev.target.value; zeichne(); })),
+    feld("Name", "e-name", name), barkFeld, appFeld,
+  ), [
+    alt && el("button", {
+      type: "button", className: "weg",
+      onclick: (ev) => mache(ev.target, async () => {
+        if (!confirm(`„${alt.anzeige}“ löschen? Das Gerät bekommt dann keine Nachrichten mehr.`)) return;
         await rufe("empfaenger_loeschen", { kuerzel: alt.kuerzel });
         dialog.close();
         await lade();
       }),
     }, "Löschen"),
   ], () => rufe("empfaenger_speichern", {
-    ...(alt && { kuerzel: alt.kuerzel }), art, name: name.value, wert: art === "bark" ? key.value : dienst.value, im_browser: !inApp.checked,
+    ...(alt && { kuerzel: alt.kuerzel }), art, name: name.value, user: user.value || null,
+    wert: art === "bark" ? key.value : dienst.value, im_browser: !inApp.checked,
   }));
 }
 
 /* ---- Verlauf ---- */
 
+const STATUS = {
+  gesendet: ["gut", "Gesendet"], teilweise: ["warnung", "Teilweise"], fehler: ["schlecht", "Fehler"],
+  wartet: ["warnung", "Aufgehoben"], unterdrueckt: ["", "Nicht gesendet"],
+};
+const filter = { text: "", user: "", name: "", status: "" };
+const uhrzeit = (zeit) => new Date(zeit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+
+function verlaufZeile(v) {
+  const [farbe, text] = STATUS[v.status] ?? ["", v.status];
+  const fehler = Object.entries(v.fehler ?? {}).map(([name, grund]) => `${name}: ${grund}`).join("; ");
+  return el("div", { className: "zeile" }, el("span", { className: "mitte" },
+    el("span", { className: "titel" }, v.titel),
+    v.nachricht !== v.titel && el("span", { className: "umbruch" }, v.nachricht),
+    el("span", { className: "leise klein" }, [uhrzeit(v.zeit), v.name, PRIO[v.wichtigkeit], v.empfaenger.join(", ")].filter(Boolean).join(" · ")),
+    v.wartet?.length > 0 && el("span", { className: "leise klein" }, `Aufgehoben für ${v.wartet.join(", ")}`),
+    fehler && el("span", { className: "klein umbruch" }, fehler)),
+    el("span", { className: "rechts" },
+      el("span", { className: `marke ${farbe}` }, v.grund && v.status !== "gesendet" ? GRUND[v.grund] ?? v.grund : text),
+      v.erneut && el("button", {
+        "aria-label": `${v.titel} erneut senden`,
+        onclick: (ev) => mache(ev.target, async () => {
+          const r = await rufe("erneut", { eintrag: v.id });
+          await lade();
+          hinweis(ergebnisText(r));
+        }),
+      }, "Erneut senden")));
+}
+
+function wartetZeile(w, text) {
+  return el("div", { className: "zeile" }, el("span", { className: "mitte" },
+    el("span", { className: "titel" }, w.titel),
+    w.nachricht !== w.titel && el("span", { className: "umbruch" }, w.nachricht),
+    el("span", { className: "leise klein" }, text)),
+    el("button", {
+      "aria-label": `${w.titel} verwerfen`,
+      onclick: (ev) => mache(ev.target, async () => { await rufe("verwerfen", { eintrag: w.id }); await lade(); }),
+    }, "Verwerfen"));
+}
+
 function verlauf() {
-  const status = { gesendet: ["gut", "Gesendet"], teilweise: ["warnung", "Teilweise"], fehler: ["schlecht", "Fehler"], unterdrueckt: ["warnung", "Nicht gesendet"] };
-  return [karte("Verlauf", el("button", { onclick: lade }, "Neu laden"),
-    !stand.verlauf.length && el("p", { className: "innen" }, "Noch keine Nachrichten."),
-    ...stand.verlauf.map((v) => {
-      const [farbe, text] = status[v.status] ?? ["", v.status];
-      const fehler = Object.entries(v.fehler ?? {}).map(([name, grund]) => `${name}: ${grund}`).join("; ");
-      return el("div", { className: "zeile" }, el("span", { className: "mitte" },
-        el("span", { className: "titel" }, v.titel),
-        el("span", { style: "white-space: pre-wrap; overflow-wrap: anywhere" }, v.nachricht),
-        el("span", { className: "leise klein" }, [
-          new Date(v.zeit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }),
-          v.name, PRIO[v.wichtigkeit], v.empfaenger.join(", "),
-        ].filter(Boolean).join(" · ")),
-        fehler && el("span", { className: "klein" }, fehler)),
-        el("span", { className: `marke ${farbe}` }, v.grund ? GRUND[v.grund] ?? v.grund : text));
-    }))];
+  const auf = { ruhe: "nach der Ruhezeit", heim: "beim Heimkommen", jemand: "sobald jemand zuhause ist" };
+  const liste = el("div", {});
+  const zeichne = () => {
+    const worte = filter.text.toLocaleLowerCase("de").split(/\s+/).filter(Boolean);
+    const treffer = stand.verlauf.filter((v) => (!filter.user || v.user?.includes(filter.user))
+      && (!filter.name || v.name === filter.name) && (!filter.status || v.status === filter.status)
+      && worte.every((w) => [v.titel, v.nachricht, v.name, ...v.empfaenger].join(" ").toLocaleLowerCase("de").includes(w)));
+    liste.replaceChildren(...(treffer.length ? treffer.map(verlaufZeile)
+      : [el("p", { className: "innen" }, stand.verlauf.length ? "Keine passenden Nachrichten." : "Noch keine Nachrichten.")]));
+  };
+  const waehler = (name, id, optionen) => {
+    if (!(filter[id] in optionen)) filter[id] = "";
+    const knoten = auswahlFeld(`v-${id}`, optionen, filter[id]);
+    knoten.setAttribute("aria-label", name);
+    knoten.addEventListener("change", () => { filter[id] = knoten.value; zeichne(); });
+    return knoten;
+  };
+  const namen = [...new Set(stand.verlauf.map((v) => v.name))].sort((a, b) => a.localeCompare(b, "de"));
+  const leiste = el("div", { className: "filter" },
+    el("input", { type: "search", "aria-label": "Verlauf durchsuchen", placeholder: "Suchen", value: filter.text, oninput: (ev) => { filter.text = ev.target.value; zeichne(); } }),
+    stand.user.length > 0 && waehler("User", "user", { "": "Alle User", ...Object.fromEntries(stand.user.map((u) => [u.kuerzel, u.name])) }),
+    waehler("Automation", "name", { "": "Alle Automationen", ...Object.fromEntries(namen.map((n) => [n, n])) }),
+    waehler("Status", "status", { "": "Jeder Status", ...Object.fromEntries(Object.entries(STATUS).map(([k, [, t]]) => [k, t])) }));
+  zeichne();
+  return [
+    stand.wartend.length + stand.erinnerungen.length > 0 && karte("Steht noch aus", null,
+      ...stand.wartend.map((w) => wartetZeile(w, `Vom ${uhrzeit(w.zeit)}, kommt ${auf[w.auf]} an ${w.geraete.join(", ")}`)),
+      ...stand.erinnerungen.map((x) => wartetZeile(x, `Nächste Erinnerung ${uhrzeit(x.zeit)}, noch höchstens ${x.uebrig}`))),
+    karte("Verlauf", el("button", { onclick: lade }, "Neu laden"), el("div", { className: "innen" }, leiste), liste),
+  ];
+}
+
+/* ---- Sicherung ---- */
+
+async function sichern(mitKeys) {
+  const daten = await rufe("sichern", { mit_keys: mitKeys });
+  daten.icons = await Promise.all(stand.icons.map(async (datei) => {
+    const bytes = new Uint8Array(await (await fetch(iconUrl(datei))).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return { datei, daten: btoa(text) };
+  }));
+  const name = `nachrichtenzentrale-${new Date().toLocaleDateString("sv")}.json`;
+  const datei = new File([JSON.stringify(daten, null, 2)], name, { type: "application/json" });
+  // In der iPhone-App gibt es keinen Download, dort öffnet sich das Teilen-Menü.
+  if (navigator.maxTouchPoints > 1 && navigator.canShare?.({ files: [datei] })) {
+    try { await navigator.share({ files: [datei] }); } catch (err) { if (err.name !== "AbortError") throw new Error("Teilen hat nicht geklappt."); }
+    return;
+  }
+  const adresse = URL.createObjectURL(datei);
+  el("a", { href: adresse, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(adresse), 10000);
+}
+
+async function einspielen(datei) {
+  let daten;
+  try { daten = JSON.parse(await datei.text()); } catch { /* unten gemeldet */ }
+  if (daten?.format !== 1 || !Array.isArray(daten.icons) || !daten.meldungen) throw new Error("Diese Datei ist keine Sicherung der Nachrichtenzentrale.");
+  if (!confirm(`Sicherung vom ${new Date(datei.lastModified).toLocaleDateString("de-DE")} einspielen? Alle Einstellungen der Nachrichten werden ersetzt. Zusätzlich angelegte User und Geräte bleiben.`)) return;
+  const { icons: bilder, ...rest } = daten;
+  const neu = {};
+  for (const b of bilder) {
+    neu[b.datei] = await rufe("icon_hochladen", { name: b.datei.replace(/-[0-9a-f]{16}\.\w+$/, "").replace(/\.\w+$/, ""), daten: b.daten });
+  }
+  for (const m of Object.values(rest.meldungen)) if (m.icon) m.icon = neu[m.icon] ?? "";
+  const { ohne_key: fehlt } = await rufe("einspielen", { daten: rest });
+  await lade();
+  hinweis(fehlt.length ? `Eingespielt. Ohne Bark-Key ausgelassen: ${fehlt.join(", ")}.` : "Sicherung eingespielt.");
+}
+
+function sicherungKarte() {
+  const mitKeys = el("input", { type: "checkbox" });
+  const eingabe = el("input", {
+    type: "file", accept: ".json,application/json", hidden: true,
+    onchange: () => mache(laden, async () => { const d = eingabe.files[0]; if (d) { await einspielen(d); eingabe.value = ""; } }),
+  });
+  const laden = el("button", { type: "button", onclick: () => eingabe.click() }, "Sicherung einspielen");
+  return karte("Sichern und übertragen", null, el("div", { className: "innen" },
+    el("p", { className: "leise klein" }, "Speichert User, Geräte, Icons und alle Einstellungen in einer Datei."),
+    el("label", { className: "haken" }, mitKeys, "Bark-Keys mitspeichern"),
+    el("p", { className: "leise klein" }, "Mit den Keys kann jeder Nachrichten an deine Geräte schicken. Bewahr die Datei dann sicher auf."),
+    el("div", { className: "reihe" }, el("button", { onclick: (ev) => mache(ev.target, () => sichern(mitKeys.checked)) }, "Sicherung speichern"), laden, eingabe)));
 }
 
 /* ---- Einstellungen ---- */
@@ -635,9 +974,9 @@ function einstellungen() {
     },
   }, ...inhalt, el("button", { className: "wichtig" }, "Speichern")));
 
-  const liste = auswahl("standard", stand.empfaenger.map((e) => [e.kuerzel, e.name]), o.standard_empfaenger ?? [], null, true);
-  liste.hidden = o.standard_empfaenger === null;
   let alle = o.standard_empfaenger === null;
+  const wahl = empfaengerWahl(o.standard_empfaenger);
+  wahl.knoten.hidden = alle;
   const personen = auswahl("personen", stand.personen.map((p) => [p.entity_id, p.name]), o.personen, null, true);
   const aktiv = el("input", { type: "checkbox", checked: o.ruhe_aktiv });
   const von = el("input", { id: "s-von", type: "time", value: o.ruhe_von.slice(0, 5) });
@@ -647,21 +986,22 @@ function einstellungen() {
 
   return [
     formular("Bark-Server", () => rufe("server", { bark_url: adresse.value }), feld("Adresse", "s-adresse", adresse)),
-    formular("Standardgeräte", () => rufe("optionen", { daten: { standard_empfaenger: alle ? null : gewaehlt(liste) } }),
-      el("p", { className: "leise klein" }, "Bekommen jede Nachricht, für die du keine eigenen Geräte gewählt hast."),
+    formular("Standardempfänger", () => rufe("optionen", { daten: { standard_empfaenger: alle ? null : wahl.wert() } }),
+      el("p", { className: "leise klein" }, "Bekommen jede Nachricht, für die du keine eigenen Empfänger gewählt hast."),
       el("div", { className: "feld" },
-        auswahl("standardart", [["alle", "Alle Geräte"], ["eigene", "Selbst wählen"]], alle ? "alle" : "eigene",
-          (ev) => { alle = ev.target.value === "alle"; liste.hidden = alle; }),
-        liste)),
+        auswahl("standardart", [["alle", "Alle"], ["eigene", "Selbst wählen"]], alle ? "alle" : "eigene",
+          (ev) => { alle = ev.target.value === "alle"; wahl.knoten.hidden = alle; }),
+        wahl.knoten)),
     formular("Ruhezeit und Anwesenheit", () => rufe("optionen", {
       daten: { ruhe_aktiv: aktiv.checked, ruhe_von: von.value, ruhe_bis: bis.value, personen: gewaehlt(personen), verlauf_max: Number(anzahl.value) },
     }),
       el("label", { className: "haken" }, aktiv, "Ruhezeit eingeschaltet"),
       feld("Von", "s-von", von), feld("Bis", "s-bis", bis),
-      stand.personen.length > 0 && feld("Personen für „nur wenn jemand zuhause ist“", null, personen,
+      stand.personen.length > 0 && feld("Wer bei „Jemand zuhause“ zählt", null, personen,
         el("span", { className: "leise klein" }, "Nichts auswählen heißt: alle Personen.")),
       feld("Nachrichten im Verlauf", "s-anzahl", anzahl)),
-    el("p", { className: "leise klein" }, `Integration Version ${stand.version}`),
+    sicherungKarte(),
+    el("p", { className: "leise klein" }, `Version ${stand.version}`),
   ];
 }
 

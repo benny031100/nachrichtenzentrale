@@ -19,6 +19,12 @@ CONF_PERSONEN = "personen"
 CONF_VERLAUF_MAX = "verlauf_max"
 CONF_STANDARD_EMPFAENGER = "standard_empfaenger"
 CONF_MELDUNGEN = "meldungen"
+CONF_USER = "user"
+
+# User (in den Optionen, nach Kürzel)
+CONF_PERSON = "person"
+CONF_ERSATZ = "ersatz"  # App-Dienst, falls Bark ausfällt
+USER_VORSATZ = "user:"  # kennzeichnet User in einer Empfängerliste
 
 # Empfänger
 CONF_ART = "art"
@@ -29,10 +35,22 @@ CONF_KUERZEL = "kuerzel"
 ART_BARK = "bark"
 ART_APP = "app"
 
-# Einstellungen einer Nachricht (CONF_EMPFAENGER enthält Kürzel)
+# Einstellungen einer Nachricht (CONF_EMPFAENGER enthält
+# Kürzel von Geräten und „user:“ mit dem Kürzel eines Users)
 CONF_EMPFAENGER = "empfaenger"
 CONF_WICHTIGKEIT = "wichtigkeit"
-CONF_NUR_ZUHAUSE = "nur_zuhause"
+CONF_NUR_ZUHAUSE = "nur_zuhause"  # bis Version 2, jetzt CONF_ANWESENHEIT
+CONF_ANWESENHEIT = "anwesenheit"
+CONF_NACHHOLEN = "nachholen"
+CONF_SPERRE = "sperre"
+CONF_SPERRE_ART = "sperre_art"
+CONF_ERSETZEN = "ersetzen"
+CONF_KENNUNG = "kennung"
+CONF_ERINNERN = "erinnern"
+CONF_ERINNERN_MAX = "erinnern_max"
+CONF_ERLEDIGT_ENTITY = "erledigt_entity"
+CONF_ERLEDIGT_ZUSTAND = "erledigt_zustand"
+CONF_ERLEDIGT_IST = "erledigt_ist"
 CONF_RUHEZEIT = "ruhezeit"
 CONF_TON = "ton"
 CONF_TITEL = "titel"
@@ -49,7 +67,23 @@ WICHTIGKEITEN = [PASSIVE, ACTIVE, TIME_SENSITIVE, CRITICAL]
 RUHE_LEISE = "leise"
 RUHE_NORMAL = "normal"
 RUHE_VERWERFEN = "verwerfen"
-RUHE_MODI = [RUHE_LEISE, RUHE_NORMAL, RUHE_VERWERFEN]
+RUHE_SAMMELN = "sammeln"
+RUHE_MODI = [RUHE_LEISE, RUHE_NORMAL, RUHE_SAMMELN, RUHE_VERWERFEN]
+
+ANWESEND_EGAL = "egal"
+ANWESEND_JEMAND = "jemand"
+ANWESEND_ZUHAUSE = "zuhause"
+ANWESEND_UNTERWEGS = "unterwegs"
+ANWESENHEITEN = [ANWESEND_EGAL, ANWESEND_JEMAND, ANWESEND_ZUHAUSE, ANWESEND_UNTERWEGS]
+
+SPERRE_INHALT = "inhalt"
+SPERRE_ALLE = "alle"
+SPERRE_ARTEN = [SPERRE_INHALT, SPERRE_ALLE]
+
+ERSETZEN_NEIN = "nein"
+ERSETZEN_NACHRICHT = "nachricht"
+ERSETZEN_KENNUNG = "kennung"
+ERSETZEN_ARTEN = [ERSETZEN_NEIN, ERSETZEN_NACHRICHT, ERSETZEN_KENNUNG]
 
 # Aktionen
 SERVICE_SENDEN = "senden"
@@ -75,6 +109,7 @@ STANDARD_OPTIONEN = {
     # None: Nachrichten ohne eigene Einstellung gehen an alle.
     CONF_STANDARD_EMPFAENGER: None,
     CONF_MELDUNGEN: {},
+    CONF_USER: {},
 }
 # None oder leer: Es gilt, was die Automation mitgibt.
 STANDARD_MELDUNG = {
@@ -86,5 +121,15 @@ STANDARD_MELDUNG = {
     CONF_ICON: "",
     CONF_TON: "",
     CONF_RUHEZEIT: RUHE_LEISE,
-    CONF_NUR_ZUHAUSE: False,
+    CONF_ANWESENHEIT: ANWESEND_EGAL,
+    CONF_NACHHOLEN: False,
+    CONF_SPERRE: 0,
+    CONF_SPERRE_ART: SPERRE_INHALT,
+    CONF_ERSETZEN: ERSETZEN_NEIN,
+    CONF_KENNUNG: "",
+    CONF_ERINNERN: 0,
+    CONF_ERINNERN_MAX: 3,
+    CONF_ERLEDIGT_ENTITY: "",
+    CONF_ERLEDIGT_ZUSTAND: "",
+    CONF_ERLEDIGT_IST: True,
 }
