@@ -4,6 +4,11 @@ from pathlib import Path
 
 import habluetooth.util
 import pytest
+from pytest_homeassistant_custom_component.plugins import aiohttp_client  # noqa: F401
+
+# aiohttp_client gibt es auch in pytest-aiohttp. Welches gewinnt, hängt von der Reihenfolge
+# der installierten Pakete ab. Nur das aus dem Testpaket erlaubt neue Adressen nach dem Start,
+# so wie Home Assistant selbst. Der Import oben legt es fest.
 
 # Das Testpaket erwartet eine Funktion, die in neueren habluetooth-Versionen fehlt.
 if not hasattr(habluetooth.util, "recover_adapter"):
