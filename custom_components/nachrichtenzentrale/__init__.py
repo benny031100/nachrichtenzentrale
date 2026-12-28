@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def senden(call: ServiceCall) -> ServiceResponse:
         daten = call.data
         zentrale = _zentrale(hass)
+        # Löst eine Zustandsänderung die Automation aus, stellt Home Assistant das
+        # Ereignis „Automation gestartet“ hinten an. Ohne diese Pause käme der Aufruf
+        # davor an und ließe sich keiner Automation zuordnen.
+        await asyncio.sleep(0)
         meldung = daten.get(ATTR_MELDUNG) or daten.get(ATTR_KATEGORIE)
         ergebnis = await zentrale.async_senden(
             daten[ATTR_NACHRICHT],

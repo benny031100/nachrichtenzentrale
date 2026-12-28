@@ -117,6 +117,21 @@ async def test_skript_in_automation(hass, e, automationen):
     await feuere(hass,"klingel")
     assert {(v["schluessel"],v["name"]) for v in e.runtime_data.verlauf}=={("script:melder/","Melder"),("automation:a2/","Klingel")}
 
+@pytest.mark.parametrize("ausloeser",[
+    {"trigger":"state","entity_id":"event.klingel"},
+    {"trigger":"event.received","target":{"entity_id":"event.klingel"},"options":{"event_type":["ring"]}}])
+async def test_ausloeser_zustand(hass, e, ausloeser):
+    """Automationen mit Zustandsauslöser senden, bevor ihr Start gemeldet ist."""
+    def klingeln(zeit): hass.states.async_set("event.klingel",zeit,{"event_type":"ring","event_types":["ring"]})
+    klingeln("2026-01-01T10:00:00.000+00:00")
+    assert await async_setup_component(hass,"script",{"script":{"melder":{"alias":"Melder","sequence":[aktion()]}}})
+    assert await async_setup_component(hass,"automation",{"automation":[
+        {"id":"direkt","alias":"Direkt","triggers":[ausloeser],"actions":[aktion(werte={"uhrzeit":"11:00"})]},
+        {"id":"skript","alias":"Per Skript","triggers":[ausloeser],"actions":[{"action":"script.melder"}]}]})
+    await hass.async_block_till_done()
+    klingeln("2026-01-01T11:00:00.000+00:00"); await hass.async_block_till_done()
+    assert {v["schluessel"] for v in e.runtime_data.verlauf}=={"automation:direkt/","script:melder/"}
+
 async def test_verwaiste_einstellung(hass, ws, automationen):
     await ws("meldung_speichern",schluessel="automation:weg/x",daten={"name":"Alte Automation","meldung":"x"})
     x=[m for m in (await ws("stand"))["meldungen"] if m["schluessel"]=="automation:weg/x"][0]

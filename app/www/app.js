@@ -1,4 +1,4 @@
-const VERSION = "3.2.1";
+const VERSION = "3.2.2";
 const REITER = {
   nachrichten: "Nachrichten",
   schreiben: "Schreiben",
